@@ -132,5 +132,11 @@ function resize(){renderer.setSize(innerWidth,innerHeight);camera.aspect=innerWi
 let lastPatchCheck=0;function tick(){requestAnimationFrame(tick);if(targetZoom){camera.position.z+=(targetZoom-camera.position.z)*.08;if(Math.abs(targetZoom-camera.position.z)<.01)targetZoom=null}if(performance.now()-lastPatchCheck>700){lastPatchCheck=performance.now();buildPatch()}if(spinning&&!drag)globe.rotation.y+=.0012;
 if(targetRot){globe.rotation.x+=(targetRot.x-globe.rotation.x)*.06;let d=targetRot.y-globe.rotation.y;d=Math.atan2(Math.sin(d),Math.cos(d));globe.rotation.y+=d*.06;if(Math.abs(d)<.01)status.textContent='Arrived · drag to look around'}
 atmo.rotation.copy(globe.rotation);renderer.render(scene,camera)}
-setPlanet('mars');tick();
+setPlanet('mars').then(()=>{const q=new URLSearchParams(location.search);
+if(q.get('zoom'))camera.position.z=THREE.MathUtils.clamp(parseFloat(q.get('zoom'))||3.2,1.08,6);
+const site=sites.find(s=>s.name.toLowerCase()===(q.get('site')||'').toLowerCase());
+if(site){flyTo(site);if(q.get('zoom'))targetZoom=camera.position.z}
+if(q.get('layer'))document.querySelector('[data-layer="'+q.get('layer')+'"]')?.click();
+patchKey='';buildPatch(true)});
+tick();
 </script></body></html>

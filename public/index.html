@@ -53,7 +53,8 @@ const TREK='https://trek.nasa.gov/tiles/Mars/EQ/';
 const LAYERS={viking:{path:'Mars_Viking_MDIM21_ClrMosaic_global_232m',ext:'jpg',max:7,label:'Viking color'},
 mola:{path:'Mars_MGS_MOLA_ClrShade_merge_global_463m',ext:'jpg',max:7,label:'MOLA relief'},
 ctx:{path:'CTX_beta01_uncontrolled_5m_Caltech',ext:'png',max:11,label:'CTX 5 m'}};
-let tileLayer='auto',patch=null,patchKey='',patchBusy=false,tileCache=new Map(),tilesLoaded=0;
+let tileLayer='auto',patch=null,patchKey='',patchBusy=false,tileCache=new Map(),tilesLoaded=0,ctxTemplate=null;
+async function ensureCtxTemplate(){if(ctxTemplate!==null)return ctxTemplate;try{const xml=await(await fetch(TREK+LAYERS.ctx.path+'/1.0.0/WMTSCapabilities.xml')).text();const m=xml.match(/template="([^"]+)"/);ctxTemplate=m?m[1]:''}catch(e){ctxTemplate=''}return ctxTemplate}
 const alphaCanvas=document.createElement('canvas');alphaCanvas.width=alphaCanvas.height=256;
 {const a=alphaCanvas.getContext('2d'),g=a.createRadialGradient(128,128,70,128,128,150);g.addColorStop(0,'#fff');g.addColorStop(.82,'#fff');g.addColorStop(1,'#000');a.fillStyle=g;a.fillRect(0,0,256,256)}
 const alphaTex=new THREE.CanvasTexture(alphaCanvas);
@@ -84,14 +85,14 @@ const drawLayer=(layer,lvl)=>{const ts=180/Math.pow(2,lvl),mx=Math.pow(2,lvl+1),
 const cx0=Math.floor((lonWest+180)/ts),cy0=Math.floor((90-latNorth)/ts);
 const cc=Math.ceil(cols*tileSpan/ts)+1,rr=Math.ceil(rows*tileSpan/ts)+1;
 for(let j=0;j<rr;j++)for(let i=0;i<cc;i++){const ty=cy0+j;if(ty<0||ty>=my)continue;const tx=((cx0+i)%mx+mx)%mx;
-const url=TREK+LAYERS[layer].path+'/1.0.0/default/default028mm/'+lvl+'/'+ty+'/'+tx+'.'+LAYERS[layer].ext;
+const url=(layer==='ctx'&&ctxTemplate)?ctxTemplate.replace('{TileMatrix}',lvl).replace('{TileRow}',ty).replace('{TileCol}',tx):TREK+LAYERS[layer].path+'/1.0.0/default/default028mm/'+lvl+'/'+ty+'/'+tx+'.'+LAYERS[layer].ext;
 const dx=((cx0+i)*ts-180-lonWest)/tileSpan*px,dy=(latNorth-(90-ty*ts))/tileSpan*px;
 jobs.push(tileImage(url).then(im=>{if(im)ctx2.drawImage(im,dx,dy,ts/tileSpan*px,ts/tileSpan*px)}))}};
 status.textContent='Loading NASA tiles · level '+level+'…';
 if(tileLayer==='mola')drawLayer('mola',level);
-else if(tileLayer==='ctx'){drawLayer('viking',Math.min(level,7));await Promise.all(jobs.splice(0));drawLayer('ctx',level)}
+else if(tileLayer==='ctx'){drawLayer('viking',Math.min(level,7));await Promise.all(jobs.splice(0));await ensureCtxTemplate();drawLayer('ctx',level)}
 else if(level<=7)drawLayer('viking',level);
-else{drawLayer('viking',7);await Promise.all(jobs.splice(0));drawLayer('ctx',level)}
+else{drawLayer('viking',7);await Promise.all(jobs.splice(0));await ensureCtxTemplate();drawLayer('ctx',level)}
 await Promise.all(jobs);
 if(key!==patchKey){patchBusy=false;return}
 const tex=new THREE.CanvasTexture(cnv);tex.colorSpace=THREE.SRGBColorSpace;tex.anisotropy=renderer.capabilities.getMaxAnisotropy();

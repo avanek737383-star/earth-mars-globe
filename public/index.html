@@ -13,8 +13,10 @@
 @media(max-width:700px){#hud{max-width:calc(100vw - 32px)}#status{display:none}#info{bottom:118px}}
 </style></head><body>
 <canvas id="scene" aria-label="Interactive 3D globe"></canvas>
-<section class="panel" id="hud"><h1 id="title">Mars</h1><p>Drag to orbit, scroll or pinch to zoom. No ads, self-hosted on the NUC. Mars first, Earth when you want home.</p>
-<div class="row"><button id="marsBtn" class="active">🔴 Mars</button><button id="earthBtn">🌍 Earth</button><button id="spinBtn">Pause spin</button></div></section>
+<section class="panel" id="hud"><h1 id="title">Mars</h1><p>Drag to orbit, scroll or pinch to zoom — Mars sharpens with live NASA Mars Trek tiles as you dive in. No ads, self-hosted on the NUC.</p>
+<div class="row"><button id="marsBtn" class="active">🔴 Mars</button><button id="earthBtn">🌍 Earth</button><button id="spinBtn">Pause spin</button><button id="zoomIn" aria-label="Zoom in">＋</button><button id="zoomOut" aria-label="Zoom out">－</button></div>
+<div class="row" id="layerRow"><button data-layer="auto" class="active">Auto tiles</button><button data-layer="viking">Viking color</button><button data-layer="mola">MOLA relief</button><button data-layer="ctx">CTX 5 m</button></div>
+<p style="margin-top:10px;font-size:12px">Tiles: NASA/JPL/USGS Mars Trek (Viking MDIM 2.1 · MGS MOLA · MRO CTX)</p></section>
 <div class="panel" id="status">Loading Mars…</div>
 <section class="panel" id="sites"><h2>Landing sites — tap to fly there</h2><div class="row" id="siteRow" style="margin:0"></div></section>
 <aside class="panel" id="info"><h2 id="infoTitle"></h2><p id="infoBody"></p><p><a id="infoLink" target="_blank" rel="noopener">NASA / mission page ↗</a></p></aside>
@@ -42,31 +44,92 @@ const sites=[
 const markerGroup=new THREE.Group();globe.add(markerGroup);
 function latLon(lat,lon,r=1.012){const phi=(90-lat)*Math.PI/180,theta=(lon+180)*Math.PI/180;return new THREE.Vector3(-r*Math.sin(phi)*Math.cos(theta),r*Math.cos(phi),r*Math.sin(phi)*Math.sin(theta))}
 for(const s of sites){const m=new THREE.Mesh(new THREE.SphereGeometry(.014,16,16),new THREE.MeshBasicMaterial({color:0xffd166}));m.position.copy(latLon(s.lat,s.lon));m.userData.site=s;markerGroup.add(m)}
-let planet='mars',spinning=true,targetRot=null;
+let planet='mars',spinning=true,targetRot=null,targetZoom=null;
+/* ---- NASA Mars Trek WMTS tile patch: real zoom detail ----
+   Equirectangular grid, 2x1 tiles at level 0, tile lon span = 180/2^L degrees.
+   Viking color + MOLA relief top out at L7; CTX 5 m mosaic goes to L11 and is
+   composited over Viking so gaps in CTX coverage still show color beneath. */
+const TREK='https://trek.nasa.gov/tiles/Mars/EQ/';
+const LAYERS={viking:{path:'Mars_Viking_MDIM21_ClrMosaic_global_232m',ext:'jpg',max:7,label:'Viking color'},
+mola:{path:'Mars_MGS_MOLA_ClrShade_merge_global_463m',ext:'jpg',max:7,label:'MOLA relief'},
+ctx:{path:'CTX_beta01_uncontrolled_5m_Caltech',ext:'png',max:11,label:'CTX 5 m'}};
+let tileLayer='auto',patch=null,patchKey='',patchBusy=false,tileCache=new Map(),tilesLoaded=0;
+const alphaCanvas=document.createElement('canvas');alphaCanvas.width=alphaCanvas.height=256;
+{const a=alphaCanvas.getContext('2d'),g=a.createRadialGradient(128,128,70,128,128,150);g.addColorStop(0,'#fff');g.addColorStop(.82,'#fff');g.addColorStop(1,'#000');a.fillStyle=g;a.fillRect(0,0,256,256)}
+const alphaTex=new THREE.CanvasTexture(alphaCanvas);
+function tileImage(url){if(!tileCache.has(url))tileCache.set(url,new Promise(res=>{const im=new Image();im.crossOrigin='anonymous';im.onload=()=>{tilesLoaded++;res(im)};im.onerror=()=>res(null);im.src=url}));return tileCache.get(url)}
+function centerLatLon(){const v=new THREE.Vector3(0,0,1).applyQuaternion(globe.quaternion.clone().invert());
+const lat=90-Math.acos(THREE.MathUtils.clamp(v.y,-1,1))*180/Math.PI;
+let lon=Math.atan2(v.z,-v.x)*180/Math.PI-180;lon=((lon+540)%360)-180;return{lat,lon}}
+function desiredLevel(spanLon){return THREE.MathUtils.clamp(Math.round(Math.log2(180/(spanLon/8))),3,11)}
+async function buildPatch(force=false){
+if(planet!=='mars'||camera.position.z>2.45){if(patch)patch.visible=false;patchKey='';return}
+const{lat,lon}=centerLatLon();
+const horizon=2*Math.acos(Math.min(1,1/camera.position.z))*180/Math.PI;
+const spanLat=THREE.MathUtils.clamp(horizon*1.25,4,120);
+const spanLon=THREE.MathUtils.clamp(spanLat/Math.max(.35,Math.cos(lat*Math.PI/180)),6,220);
+let level=desiredLevel(spanLon);
+if(tileLayer==='viking'||tileLayer==='mola')level=Math.min(level,7);
+const key=[tileLayer,level,Math.round(lat/(spanLat/3)),Math.round(lon/(spanLon/3))].join('/');
+if(!force&&(key===patchKey||patchBusy))return;
+patchBusy=true;patchKey=key;
+const tileSpan=180/Math.pow(2,level),cols=Math.ceil(spanLon/tileSpan)+1,rows=Math.ceil(spanLat/tileSpan)+1;
+const x0=Math.floor((lon-spanLon/2+180)/tileSpan),y0=Math.floor((90-(lat+spanLat/2))/tileSpan);
+const maxX=Math.pow(2,level+1),maxY=Math.pow(2,level);
+const px=256,cnv=document.createElement('canvas');cnv.width=cols*px;cnv.height=rows*px;
+const ctx2=cnv.getContext('2d');ctx2.fillStyle='#8a4a2b';ctx2.fillRect(0,0,cnv.width,cnv.height);
+const lonWest=x0*tileSpan-180,latNorth=90-y0*tileSpan;
+const jobs=[];
+const drawLayer=(layer,lvl)=>{const ts=180/Math.pow(2,lvl),mx=Math.pow(2,lvl+1),my=Math.pow(2,lvl);
+const cx0=Math.floor((lonWest+180)/ts),cy0=Math.floor((90-latNorth)/ts);
+const cc=Math.ceil(cols*tileSpan/ts)+1,rr=Math.ceil(rows*tileSpan/ts)+1;
+for(let j=0;j<rr;j++)for(let i=0;i<cc;i++){const ty=cy0+j;if(ty<0||ty>=my)continue;const tx=((cx0+i)%mx+mx)%mx;
+const url=TREK+LAYERS[layer].path+'/1.0.0/default/default028mm/'+lvl+'/'+ty+'/'+tx+'.'+LAYERS[layer].ext;
+const dx=((cx0+i)*ts-180-lonWest)/tileSpan*px,dy=(latNorth-(90-ty*ts))/tileSpan*px;
+jobs.push(tileImage(url).then(im=>{if(im)ctx2.drawImage(im,dx,dy,ts/tileSpan*px,ts/tileSpan*px)}))}};
+status.textContent='Loading NASA tiles · level '+level+'…';
+if(tileLayer==='mola')drawLayer('mola',level);
+else if(tileLayer==='ctx'){drawLayer('viking',Math.min(level,7));await Promise.all(jobs.splice(0));drawLayer('ctx',level)}
+else if(level<=7)drawLayer('viking',level);
+else{drawLayer('viking',7);await Promise.all(jobs.splice(0));drawLayer('ctx',level)}
+await Promise.all(jobs);
+if(key!==patchKey){patchBusy=false;return}
+const tex=new THREE.CanvasTexture(cnv);tex.colorSpace=THREE.SRGBColorSpace;tex.anisotropy=renderer.capabilities.getMaxAnisotropy();
+const geo=new THREE.SphereGeometry(1.003,64,40,(lonWest+180)*Math.PI/180,cols*tileSpan*Math.PI/180,(90-latNorth)*Math.PI/180,rows*tileSpan*Math.PI/180);
+if(patch){patch.geometry.dispose();patch.material.map.dispose();patch.geometry=geo;patch.material.map=tex;patch.material.needsUpdate=true;patch.visible=true}
+else{patch=new THREE.Mesh(geo,new THREE.MeshStandardMaterial({map:tex,alphaMap:alphaTex,transparent:true,depthWrite:false,roughness:1}));patch.renderOrder=2;globe.add(patch)}
+patchBusy=false;
+const layerName=tileLayer==='auto'?(level<=7?'Viking color':'Viking + CTX 5 m'):LAYERS[tileLayer].label;
+status.textContent='Mars · '+layerName+' tiles L'+level+' · '+tilesLoaded+' tiles loaded · keep zooming';
+}
+document.querySelectorAll('#layerRow button').forEach(b=>b.onclick=()=>{tileLayer=b.dataset.layer;
+document.querySelectorAll('#layerRow button').forEach(x=>x.classList.toggle('active',x===b));patchKey='';buildPatch(true)});
+document.querySelector('#zoomIn').onclick=()=>{targetZoom=THREE.MathUtils.clamp(camera.position.z*.78,1.08,6)};
+document.querySelector('#zoomOut').onclick=()=>{targetZoom=THREE.MathUtils.clamp(camera.position.z*1.28,1.08,6)};
 async function setPlanet(p){planet=p;status.textContent='Loading '+p+'…';document.querySelector('#title').textContent=p==='mars'?'Mars':'Earth';
 document.querySelector('#marsBtn').classList.toggle('active',p==='mars');document.querySelector('#earthBtn').classList.toggle('active',p==='earth');
-markerGroup.visible=p==='mars';document.querySelector('#sites').style.display=p==='mars'?'block':'none';atmo.material.color.set(p==='mars'?0xff7a45:0x4da3ff);
-if(!textures[p])textures[p]=await loader.loadAsync('./textures/'+p+'.jpg');textures[p].colorSpace=THREE.SRGBColorSpace;globe.material.map=textures[p];globe.material.needsUpdate=true;status.textContent=(p==='mars'?'Mars':'Earth')+' ready · drag to orbit';}
+markerGroup.visible=p==='mars';if(patch)patch.visible=p==='mars'&&camera.position.z<=2.45;document.querySelector('#layerRow').style.display=p==='mars'?'flex':'none';document.querySelector('#sites').style.display=p==='mars'?'block':'none';atmo.material.color.set(p==='mars'?0xff7a45:0x4da3ff);
+if(!textures[p])textures[p]=await loader.loadAsync('./textures/'+p+'.jpg');textures[p].colorSpace=THREE.SRGBColorSpace;globe.material.map=textures[p];globe.material.needsUpdate=true;status.textContent=(p==='mars'?'Mars':'Earth')+' ready · drag to orbit';if(p==='mars'){patchKey='';buildPatch(true)}}
 document.querySelector('#marsBtn').onclick=()=>setPlanet('mars');document.querySelector('#earthBtn').onclick=()=>setPlanet('earth');
 document.querySelector('#spinBtn').onclick=e=>{spinning=!spinning;e.target.textContent=spinning?'Pause spin':'Resume spin'};
 const row=document.querySelector('#siteRow');
 for(const s of sites){const b=document.createElement('button');b.textContent=s.name;b.onclick=()=>flyTo(s);row.append(b)}
-function flyTo(s){const v=latLon(s.lat,s.lon,1);targetRot={x:Math.asin(THREE.MathUtils.clamp(v.y,-1,1)),y:Math.atan2(v.x,v.z)};spinning=false;document.querySelector('#spinBtn').textContent='Resume spin';
+function flyTo(s){targetZoom=1.5;const v=latLon(s.lat,s.lon,1);targetRot={x:Math.asin(THREE.MathUtils.clamp(v.y,-1,1)),y:Math.atan2(v.x,v.z)};spinning=false;document.querySelector('#spinBtn').textContent='Resume spin';
 const info=document.querySelector('#info');info.style.display='block';document.querySelector('#infoTitle').textContent=s.name+' — '+s.year;document.querySelector('#infoBody').textContent=s.body+' ('+s.lat.toFixed(2)+'°, '+s.lon.toFixed(2)+'°E) Surface panoramas live on the mission page.';document.querySelector('#infoLink').href=s.url;status.textContent='Flying to '+s.name+'…';}
 // orbit drag
 let drag=false,px=0,py=0,vx=0,vy=0;
 canvas.addEventListener('pointerdown',e=>{drag=true;px=e.clientX;py=e.clientY;canvas.setPointerCapture(e.pointerId)});
-canvas.addEventListener('pointermove',e=>{if(!drag)return;vy=(e.clientX-px)*.005;vx=(e.clientY-py)*.005;globe.rotation.y+=vy;globe.rotation.x=THREE.MathUtils.clamp(globe.rotation.x+vx,-1.2,1.2);px=e.clientX;py=e.clientY;targetRot=null});
+canvas.addEventListener('pointermove',e=>{if(!drag)return;const sens=.005*Math.max(.12,(camera.position.z-1)/2.2);vy=(e.clientX-px)*sens;vx=(e.clientY-py)*sens;globe.rotation.y+=vy;globe.rotation.x=THREE.MathUtils.clamp(globe.rotation.x+vx,-1.2,1.2);px=e.clientX;py=e.clientY;targetRot=null});
 canvas.addEventListener('pointerup',()=>drag=false);
-canvas.addEventListener('wheel',e=>{e.preventDefault();camera.position.z=THREE.MathUtils.clamp(camera.position.z+e.deltaY*.002,1.6,6)},{passive:false});
-let pinch=0;canvas.addEventListener('touchmove',e=>{if(e.touches.length===2){const d=Math.hypot(e.touches[0].clientX-e.touches[1].clientX,e.touches[0].clientY-e.touches[1].clientY);if(pinch)camera.position.z=THREE.MathUtils.clamp(camera.position.z-(d-pinch)*.01,1.6,6);pinch=d}},{passive:true});
+canvas.addEventListener('wheel',e=>{e.preventDefault();targetZoom=null;camera.position.z=THREE.MathUtils.clamp(camera.position.z+e.deltaY*.0016*(camera.position.z-0.9),1.08,6)},{passive:false});
+let pinch=0;canvas.addEventListener('touchmove',e=>{if(e.touches.length===2){const d=Math.hypot(e.touches[0].clientX-e.touches[1].clientX,e.touches[0].clientY-e.touches[1].clientY);if(pinch)camera.position.z=THREE.MathUtils.clamp(camera.position.z-(d-pinch)*.006*(camera.position.z-0.9),1.08,6);pinch=d}},{passive:true});
 canvas.addEventListener('touchend',()=>pinch=0);
 // marker click
 const ray=new THREE.Raycaster(),mouse=new THREE.Vector2();let downAt=0;
 canvas.addEventListener('pointerdown',()=>downAt=Date.now());
 canvas.addEventListener('click',e=>{if(Date.now()-downAt>250||planet!=='mars')return;mouse.set(e.clientX/innerWidth*2-1,-(e.clientY/innerHeight)*2+1);ray.setFromCamera(mouse,camera);const hit=ray.intersectObjects(markerGroup.children)[0];if(hit)flyTo(hit.object.userData.site)});
 function resize(){renderer.setSize(innerWidth,innerHeight);camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix()}addEventListener('resize',resize);resize();
-function tick(){requestAnimationFrame(tick);if(spinning&&!drag)globe.rotation.y+=.0012;
+let lastPatchCheck=0;function tick(){requestAnimationFrame(tick);if(targetZoom){camera.position.z+=(targetZoom-camera.position.z)*.08;if(Math.abs(targetZoom-camera.position.z)<.01)targetZoom=null}if(performance.now()-lastPatchCheck>700){lastPatchCheck=performance.now();buildPatch()}if(spinning&&!drag)globe.rotation.y+=.0012;
 if(targetRot){globe.rotation.x+=(targetRot.x-globe.rotation.x)*.06;let d=targetRot.y-globe.rotation.y;d=Math.atan2(Math.sin(d),Math.cos(d));globe.rotation.y+=d*.06;if(Math.abs(d)<.01)status.textContent='Arrived · drag to look around'}
 atmo.rotation.copy(globe.rotation);renderer.render(scene,camera)}
 setPlanet('mars');tick();

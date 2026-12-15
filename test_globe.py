@@ -17,10 +17,37 @@ for gone in ("Pause spin", "Auto tiles", "Viking color</button>",
              "Open full", "layerRow", "spinBtn", "siteRow"):
     check(f"removed: {gone}", gone not in html)
 
-# Header row order: Mars left, Earth center, zoom right
-check("header order Mars<Earth<zoom",
+# Floating switcher order: Mars, Earth, then zoom below (Dec 15 2026)
+check("switcher order Mars<Earth<zoom",
       html.index('id="marsBtn"') < html.index('id="earthBtn"') < html.index('id="zoomIn"'))
-check("header grid 1fr auto 1fr", "grid-template-columns:1fr auto 1fr" in html)
+# Switcher floats top-left on the launcher Awake/✕ level (safe+10, 52px),
+# compact enough to stay clear of that top-right strip; no header bar.
+check("switcher on Awake row level",
+      "top:calc(env(safe-area-inset-top,0px) + 10px)" in html
+      and "height:52px" in html and "max-width:calc(100vw - 242px)" in html)
+check("no full-width header bar", "grid-template-columns:1fr auto 1fr" not in html)
+check("viewport-fit cover for safe-area", "viewport-fit=cover" in html)
+
+# flyTo sign regression (Dec 15 2026): targetRot.y must be atan2(-v.x, v.z).
+# atan2(v.x, v.z) mirrors longitude — tapping Olympus Mons (226.2E) landed
+# at ~313.8E next to Viking 1. Verify numerically for every site that
+# R = Rx(lat) * Ry(atan2(-x, z)) sends the site vector to camera-facing +z.
+import math
+check("flyTo uses atan2(-v.x,v.z)", "Math.atan2(-v.x,v.z)" in html)
+sites = re.findall(r"name:'([^']+)',lat:([\-0-9.]+),lon:([0-9.]+)", html)
+check("8 sites parsed", len(sites) == 8)
+for name, lat_s, lon_s in sites:
+    lat, lon = math.radians(float(lat_s)), math.radians(float(lon_s))
+    v = (math.cos(lat) * math.cos(lon), math.sin(lat),
+         -math.cos(lat) * math.sin(lon))  # latLon() simplified
+    a, b = math.asin(v[1]), math.atan2(-v[0], v[2])
+    # Ry(b) then Rx(a), matching three.js Euler XYZ (q = qx * qy)
+    x1 = v[0] * math.cos(b) + v[2] * math.sin(b)
+    y1, z1 = v[1], -v[0] * math.sin(b) + v[2] * math.cos(b)
+    y2 = y1 * math.cos(a) - z1 * math.sin(a)
+    z2 = y1 * math.sin(a) + z1 * math.cos(a)
+    check(f"flyTo centers {name}",
+          abs(x1) < 1e-9 and abs(y2) < 1e-9 and abs(z2 - 1) < 1e-9)
 
 # Dragging must not select/highlight text
 check("user-select none", "user-select:none" in html)

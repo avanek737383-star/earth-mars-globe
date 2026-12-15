@@ -1,4 +1,4 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no"><title>Earth &amp; Mars Globe</title>
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover"><title>Earth &amp; Mars Globe</title>
 <style>
 :root{color-scheme:light dark;--bg:#0b0e17;--panel:rgba(16,20,32,.88);--text:#f2f4f8;--muted:#aab3c5;--accent:#ff8a5c;--border:#2a3248}
 @media(prefers-color-scheme:light){:root{--bg:#dfe8f5;--panel:rgba(255,255,255,.9);--text:#172033;--muted:#526078;--accent:#c2410c;--border:#b8c4d8}}
@@ -13,9 +13,17 @@ body{font-family:system-ui,sans-serif;background:var(--bg);color:var(--text)}
 .label.city{font-size:12px;font-weight:550}
 .label.site{font-size:12px;color:#ffd166;transform:translate(10px,-50%)}
 .panel{position:fixed;z-index:2;background:var(--panel);border:1px solid var(--border);backdrop-filter:blur(10px)}
-/* One header row: Mars left, Earth center, zoom right. */
-#hud{top:0;left:0;right:0;display:grid;grid-template-columns:1fr auto 1fr;align-items:center;gap:8px;padding:10px 14px;border-width:0 0 1px}
-#hud .left{justify-self:start}#hud .center{justify-self:center}#hud .right{justify-self:end;display:flex;gap:8px}
+/* Floating controls, no header bar (Andrew, Dec 15 2026): the Mars/Earth
+   switcher sits top-left on the SAME level as the Service Launcher's
+   floating Awake pill + ✕ (top: safe-area + 10px, 52px tall, top-right),
+   compact enough to never slide underneath them — Earth was unreachable
+   behind the Awake pill when it sat center-top. Zoom floats below the
+   switcher for the same reason. */
+#hud{top:calc(env(safe-area-inset-top,0px) + 10px);left:12px;display:flex;flex-direction:column;align-items:flex-start;gap:8px;background:none;border:0;backdrop-filter:none;max-width:calc(100vw - 242px)}
+#hud .switcher{display:flex;gap:4px;background:var(--panel);border:1px solid var(--border);border-radius:999px;padding:4px;backdrop-filter:blur(10px);height:52px;align-items:center}
+#hud .switcher button{border:0;padding:8px 12px;font-size:15px;white-space:nowrap}
+#hud .right{display:flex;gap:8px}
+#hud .right button{background:var(--panel);backdrop-filter:blur(10px)}
 button{font:inherit;font-weight:650;border:1px solid var(--border);background:transparent;color:var(--text);border-radius:999px;padding:8px 16px;cursor:pointer;touch-action:manipulation}
 button.active{background:var(--accent);color:white;border-color:var(--accent)}button:hover{filter:brightness(1.15)}
 #zoomIn,#zoomOut{width:42px;height:42px;padding:0;font-size:20px;line-height:1}
@@ -24,13 +32,15 @@ button.active{background:var(--accent);color:white;border-color:var(--accent)}bu
 #infoClose{position:absolute;top:8px;right:8px;width:32px;height:32px;padding:0;border-radius:50%}
 #status{left:12px;bottom:12px;font-size:12.5px;color:var(--muted);border-radius:999px;padding:6px 12px;max-width:calc(100vw - 24px)}
 #attrib{right:12px;bottom:12px;font-size:11px;color:var(--muted);text-align:right;text-shadow:0 1px 2px rgba(0,0,0,.5)}
-@media(max-width:700px){#attrib{display:none}#info{bottom:52px}button{padding:8px 13px}}
+@media(max-width:700px){#attrib{display:none}#info{bottom:52px}button{padding:8px 13px}
+#hud .switcher{gap:2px;padding:3px;max-width:calc(100vw - 242px)}
+#hud .switcher button{padding:10px 12px;font-size:15px}
+#hud .planetIcon{display:none}}
 </style></head><body>
 <canvas id="scene" aria-label="Interactive 3D globe"></canvas>
 <div id="labels" aria-hidden="true"></div>
 <header class="panel" id="hud">
-<div class="left"><button id="marsBtn" class="active">🔴 Mars</button></div>
-<div class="center"><button id="earthBtn">🌍 Earth</button></div>
+<div class="switcher"><button id="marsBtn" class="active"><span class="planetIcon">🔴 </span>Mars</button><button id="earthBtn"><span class="planetIcon">🌍 </span>Earth</button></div>
 <div class="right"><button id="zoomIn" aria-label="Zoom in">+</button><button id="zoomOut" aria-label="Zoom out">−</button></div>
 </header>
 <div class="panel" id="status">Loading Mars…</div>
@@ -54,7 +64,7 @@ const atmo=new THREE.Mesh(new THREE.SphereGeometry(1.025,96,64),new THREE.MeshBa
 let planet='mars',spinning=true,targetRot=null,targetZoom=null,fitZ=3.2,maxZ=6,baseOffsetY=0,userZoomed=false;
 const MINZ=1.08;
 function fitDistance(){
-  const headerH=document.querySelector('#hud').offsetHeight||60;
+  const headerH=document.querySelector('#hud .switcher').getBoundingClientRect().bottom||62;
   const aspect=innerWidth/innerHeight,tan=Math.tan(camera.fov*Math.PI/360),R=1.10;
   const availFrac=Math.max(.5,(innerHeight-headerH-36)/innerHeight);
   fitZ=THREE.MathUtils.clamp(Math.max(R/(tan*availFrac),R/(tan*aspect)),2.2,7.5);
@@ -304,7 +314,7 @@ document.querySelector('#infoClose').onclick=()=>document.querySelector('#info')
 function flyTo(s){
   targetZoom=1.5;userZoomed=true;spinning=false;
   const v=latLon(s.lat,s.lon,1);
-  targetRot={x:Math.asin(THREE.MathUtils.clamp(v.y,-1,1)),y:Math.atan2(v.x,v.z)};
+  targetRot={x:Math.asin(THREE.MathUtils.clamp(v.y,-1,1)),y:Math.atan2(-v.x,v.z)}; // Ry(y) sends v to +z only with -v.x; +v.x mirrors lon (Olympus->Viking)
   const info=document.querySelector('#info');info.style.display='block';
   document.querySelector('#infoTitle').textContent=s.name+' — '+s.year;
   document.querySelector('#infoBody').textContent=s.body+' ('+s.lat.toFixed(2)+'°, '+s.lon.toFixed(2)+'°E) Surface panoramas live on the mission page.';

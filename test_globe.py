@@ -63,7 +63,7 @@ check("big marker dot", "SphereGeometry(.040" in html)
 
 # Earth zoom tiers, in order, reversible by the same thresholds
 for token in ("./data/'+n+'.geojson", "get('countries')", "get('states')", "get('cities')",
-              "earthTier", "fade(z,3.9,3.35)", "fade(z,2.55,2.05)", "fade(z,1.9,1.55)"):
+              "fade(z,3.9,3.35)", "fade(z,2.55,2.05)", "fade(z,1.9,1.55)"):
     check(f"earth tier token {token}", token in html)
 
 # Vendored data is valid GeoJSON with the expected coverage
@@ -77,6 +77,16 @@ states = json.load(open(os.path.join(ROOT, "public", "data", "states.geojson")))
 check("Michigan present", any(f["properties"]["n"] == "Michigan" for f in states["features"]))
 cities = json.load(open(os.path.join(ROOT, "public", "data", "cities.geojson")))
 check("Grand Rapids present", any(f["properties"]["n"] == "Grand Rapids" for f in cities["features"]))
+
+# No status bubble below the info card (Andrew, Dec 20 2026)
+check("no status bubble", 'id="status"' not in html and "status.textContent" not in html)
+
+# Zoom colour change pixelates/blurs, then fades in sharp (Dec 20 2026):
+# new tile level fades in pixelated first, crossfades to sharp; zooming
+# back out fades the patch away instead of snapping to the base texture.
+for token in ("startPatchFade", "pixelTexture", "THREE.NearestFilter",
+              "updatePatchFade()", "fadePatchOut", "patchLevel!==level"):
+    check(f"patch fade token {token}", token in html)
 
 # Version trackers agree
 version = open(os.path.join(ROOT, "VERSION")).read().strip()

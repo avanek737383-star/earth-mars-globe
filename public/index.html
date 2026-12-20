@@ -30,9 +30,8 @@ button.active{background:var(--accent);color:white;border-color:var(--accent)}bu
 #info{right:16px;bottom:44px;width:min(360px,calc(100vw - 32px));display:none;border-radius:16px;padding:14px 16px;z-index:3}
 #info h2{margin:0 28px 6px 0;font-size:19px}#info p{color:var(--muted);line-height:1.5;margin:0 0 8px}#info a{color:var(--accent)}
 #infoClose{position:absolute;top:8px;right:8px;width:32px;height:32px;padding:0;border-radius:50%}
-#status{left:12px;bottom:12px;font-size:12.5px;color:var(--muted);border-radius:999px;padding:6px 12px;max-width:calc(100vw - 24px)}
 #attrib{right:12px;bottom:12px;font-size:11px;color:var(--muted);text-align:right;text-shadow:0 1px 2px rgba(0,0,0,.5)}
-@media(max-width:700px){#attrib{display:none}#info{bottom:52px}button{padding:8px 13px}
+@media(max-width:700px){#attrib{display:none}#info{bottom:calc(env(safe-area-inset-bottom,0px) + 16px)}button{padding:8px 13px}
 #hud .switcher{gap:2px;padding:3px;max-width:calc(100vw - 242px)}
 #hud .switcher button{padding:10px 12px;font-size:15px}
 #hud .planetIcon{display:none}}
@@ -43,13 +42,12 @@ button.active{background:var(--accent);color:white;border-color:var(--accent)}bu
 <div class="switcher"><button id="marsBtn" class="active"><span class="planetIcon">🔴 </span>Mars</button><button id="earthBtn"><span class="planetIcon">🌍 </span>Earth</button></div>
 <div class="right"><button id="zoomIn" aria-label="Zoom in">+</button><button id="zoomOut" aria-label="Zoom out">−</button></div>
 </header>
-<div class="panel" id="status">Loading Mars…</div>
 <div id="attrib">Mars tiles: NASA/JPL/USGS Mars Trek<br>Earth outlines: Natural Earth (public domain)</div>
 <aside class="panel" id="info"><button id="infoClose" aria-label="Close">✕</button><h2 id="infoTitle"></h2><p id="infoBody"></p><p><a id="infoLink" target="_blank" rel="noopener">NASA / mission page ↗</a></p></aside>
 <script type="importmap">{"imports":{"three":"./vendor/three.module.js"}}</script>
 <script type="module">
 import * as THREE from 'three';
-const canvas=document.querySelector('#scene'),status=document.querySelector('#status'),labelsEl=document.querySelector('#labels');
+const canvas=document.querySelector('#scene'),labelsEl=document.querySelector('#labels');
 const renderer=new THREE.WebGLRenderer({canvas,antialias:true});renderer.setPixelRatio(Math.min(devicePixelRatio,2));
 const scene=new THREE.Scene();const camera=new THREE.PerspectiveCamera(45,1,.1,100);
 scene.add(new THREE.AmbientLight(0xffffff,.75));const sun=new THREE.DirectionalLight(0xffffff,2.2);sun.position.set(5,2,4);scene.add(sun);
@@ -106,18 +104,71 @@ for(const s of sites){
 const TREK='https://trek.nasa.gov/tiles/Mars/EQ/';
 const LAYERS={viking:{path:'Mars_Viking_MDIM21_ClrMosaic_global_232m',ext:'jpg'},
 ctx:{path:'CTX_beta01_uncontrolled_5m_Caltech',ext:'png'}};
-let patch=null,patchKey='',patchBusy=false,tileCache=new Map(),tilesLoaded=0,ctxTemplate=null;
+let patch=null,patchLevel=null,patchFade=null,patchKey='',patchBusy=false,tileCache=new Map(),ctxTemplate=null;
 async function ensureCtxTemplate(){if(ctxTemplate!==null)return ctxTemplate;try{const xml=await(await fetch(TREK+LAYERS.ctx.path+'/1.0.0/WMTSCapabilities.xml')).text();const m=xml.match(/template="([^"]+)"/);ctxTemplate=m?m[1]:''}catch(e){ctxTemplate=''}return ctxTemplate}
 const alphaCanvas=document.createElement('canvas');alphaCanvas.width=alphaCanvas.height=256;
 {const a=alphaCanvas.getContext('2d'),g=a.createRadialGradient(128,128,70,128,128,150);g.addColorStop(0,'#fff');g.addColorStop(.82,'#fff');g.addColorStop(1,'#000');a.fillStyle=g;a.fillRect(0,0,256,256)}
 const alphaTex=new THREE.CanvasTexture(alphaCanvas);
-function tileImage(url){if(!tileCache.has(url))tileCache.set(url,new Promise(res=>{const im=new Image();im.crossOrigin='anonymous';im.onload=()=>{tilesLoaded++;res(im)};im.onerror=()=>res(null);im.src=url}));return tileCache.get(url)}
+function tileImage(url){if(!tileCache.has(url))tileCache.set(url,new Promise(res=>{const im=new Image();im.crossOrigin='anonymous';im.onload=()=>res(im);im.onerror=()=>res(null);im.src=url}));return tileCache.get(url)}
 function centerLatLon(){const v=new THREE.Vector3(0,0,1).applyQuaternion(globe.quaternion.clone().invert());
 const lat=90-Math.acos(THREE.MathUtils.clamp(v.y,-1,1))*180/Math.PI;
 let lon=Math.atan2(v.z,-v.x)*180/Math.PI-180;lon=((lon+540)%360)-180;return{lat,lon}}
 function desiredLevel(spanLon){return THREE.MathUtils.clamp(Math.round(Math.log2(180/(spanLon/8))),3,11)}
+
+/* Zoom colour transitions (Andrew, Dec 20 2026): a new tile level changes
+   the colouring (orange base -> Viking brown-grey -> CTX grey), so it must
+   not pop. The new level first fades in as a chunky pixelated version of
+   itself, then crossfades to the sharp tiles — pixelate/blur, then fade in.
+   Same-level pan rebuilds swap instantly (same colouring, fading would
+   ghost); zooming back out past the tiles fades the patch away instead of
+   snapping back to the orange base texture. */
+const PATCH_FADE_MS=700;
+function disposePatchMesh(m){if(!m)return;globe.remove(m);m.geometry.dispose();if(m.material.map)m.material.map.dispose();m.material.dispose()}
+function finishPatchFade(){
+  if(!patchFade)return;
+  const f=patchFade;patchFade=null;
+  disposePatchMesh(f.pixel);
+  if(f.sharp){disposePatchMesh(f.from);patch=f.sharp;patch.material.opacity=1;patch.visible=planet==='mars'}
+  else{disposePatchMesh(f.from);if(patch===f.from)patch=null;patchLevel=null}
+}
+function pixelTexture(cnv){
+  const w=Math.max(20,cnv.width>>4),h=Math.max(14,cnv.height>>4);
+  const small=document.createElement('canvas');small.width=w;small.height=h;
+  const c=small.getContext('2d');c.imageSmoothingEnabled=true;
+  c.drawImage(cnv,0,0,w,h); // downscale averages colour = blur
+  const tex=new THREE.CanvasTexture(small); // Nearest upscale = pixelate
+  tex.colorSpace=THREE.SRGBColorSpace;tex.magFilter=THREE.NearestFilter;
+  return tex;
+}
+function startPatchFade(cnv,tex,geo,level){
+  finishPatchFade();
+  const sharp=new THREE.Mesh(geo,new THREE.MeshStandardMaterial({map:tex,alphaMap:alphaTex,transparent:true,opacity:0,depthWrite:false,roughness:1}));
+  sharp.renderOrder=4;
+  const pixel=new THREE.Mesh(geo.clone(),new THREE.MeshStandardMaterial({map:pixelTexture(cnv),alphaMap:alphaTex,transparent:true,opacity:0,depthWrite:false,roughness:1}));
+  pixel.renderOrder=3;
+  globe.add(pixel,sharp);
+  patchFade={from:patch,pixel,sharp,start:performance.now()};
+  patch=sharp;patchLevel=level;
+}
+function fadePatchOut(){
+  finishPatchFade();
+  if(!patch){patchLevel=null;return}
+  patchFade={from:patch,pixel:null,sharp:null,start:performance.now()};
+  patch=null;patchKey='';
+}
+function updatePatchFade(){
+  if(!patchFade)return;
+  const t=(performance.now()-patchFade.start)/PATCH_FADE_MS;
+  if(t>=1){finishPatchFade();return}
+  const ease=x=>{x=THREE.MathUtils.clamp(x,0,1);return x*x*(3-2*x)};
+  const f=patchFade;
+  if(!f.sharp){f.from.material.opacity=1-ease(t);return} // zoom-out fade
+  if(t<.45){f.pixel.material.opacity=ease(t/.45);f.sharp.material.opacity=0}
+  else{const k=ease((t-.45)/.55);f.pixel.material.opacity=1-k;f.sharp.material.opacity=k}
+}
 async function buildPatch(force=false){
-if(planet!=='mars'||camera.position.z>2.45){if(patch)patch.visible=false;patchKey='';return}
+if(planet!=='mars'){if(patch)patch.visible=false;patchKey='';return}
+if(camera.position.z>2.45){if(patch&&!patchFade)fadePatchOut();patchKey='';return}
 const{lat,lon}=centerLatLon();
 const horizon=2*Math.acos(Math.min(1,1/camera.position.z))*180/Math.PI;
 const spanLat=THREE.MathUtils.clamp(horizon*1.25,4,120);
@@ -139,17 +190,15 @@ for(let j=0;j<rr;j++)for(let i=0;i<cc;i++){const ty=cy0+j;if(ty<0||ty>=my)contin
 const url=(layer==='ctx'&&ctxTemplate)?ctxTemplate.replace('{TileMatrix}',lvl).replace('{TileRow}',ty).replace('{TileCol}',tx):TREK+LAYERS[layer].path+'/1.0.0/default/default028mm/'+lvl+'/'+ty+'/'+tx+'.'+LAYERS[layer].ext;
 const dx=((cx0+i)*ts-180-lonWest)/tileSpan*px,dy=(latNorth-(90-ty*ts))/tileSpan*px;
 jobs.push(tileImage(url).then(im=>{if(im)ctx2.drawImage(im,dx,dy,ts/tileSpan*px,ts/tileSpan*px)}))}};
-status.textContent='Loading NASA tiles · level '+level+'…';
 if(level<=7)drawLayer('viking',level);
 else{drawLayer('viking',7);await Promise.all(jobs.splice(0));await ensureCtxTemplate();drawLayer('ctx',level)}
 await Promise.all(jobs);
 if(key!==patchKey){patchBusy=false;return}
 const tex=new THREE.CanvasTexture(cnv);tex.colorSpace=THREE.SRGBColorSpace;tex.anisotropy=renderer.capabilities.getMaxAnisotropy();
 const geo=new THREE.SphereGeometry(1.003,64,40,(lonWest+180)*Math.PI/180,cols*tileSpan*Math.PI/180,(90-latNorth)*Math.PI/180,rows*tileSpan*Math.PI/180);
-if(patch){patch.geometry.dispose();patch.material.map.dispose();patch.geometry=geo;patch.material.map=tex;patch.material.needsUpdate=true;patch.visible=true}
-else{patch=new THREE.Mesh(geo,new THREE.MeshStandardMaterial({map:tex,alphaMap:alphaTex,transparent:true,depthWrite:false,roughness:1}));patch.renderOrder=2;globe.add(patch)}
 patchBusy=false;
-status.textContent='Mars · '+(level<=7?'Viking color':'Viking + CTX 5 m')+' tiles L'+level+' · '+tilesLoaded+' tiles loaded · keep zooming';
+if(!patch||patchLevel!==level){startPatchFade(cnv,tex,geo,level)}
+else{finishPatchFade();patch.geometry.dispose();patch.material.map.dispose();patch.geometry=geo;patch.material.map=tex;patch.material.opacity=1;patch.material.needsUpdate=true;patch.visible=true}
 }
 /* ---- Earth outlines & labels, revealed by zoom tier ----
    Bundled Natural Earth (public domain) GeoJSON, simplified and vendored in
@@ -204,13 +253,6 @@ async function loadEarthData(){
   return earthLoading;
 }
 const fade=(z,hi,lo)=>{const t=THREE.MathUtils.clamp((hi-z)/(hi-lo),0,1);return t*t*(3-2*t)};
-function earthTier(z){
-  if(z>3.6)return'zoom in for country outlines';
-  if(z>2.25)return'countries · zoom in for states & provinces';
-  if(z>1.65)return'states & provinces · zoom in for cities';
-  return'cities · zoom out to peel the layers back';
-}
-let lastTier='';
 function updateEarthLayers(){
   const on=planet==='earth';
   earthGroup.visible=on&&!!earthData.countries;
@@ -221,8 +263,6 @@ function updateEarthLayers(){
     earthData.stateLines.material.opacity=.65*fade(z,2.55,2.05);
     earthData.cityPoints.material.opacity=fade(z,1.9,1.55);
   }
-  const tier=earthTier(z);
-  if(tier!==lastTier){lastTier=tier;status.textContent='Earth · '+tier}
 }
 /* ---- HTML labels, projected each frame with collision culling ---- */
 const labelPool=[];
@@ -285,10 +325,11 @@ function updateLabels(){
 document.querySelector('#zoomIn').onclick=()=>{spinning=false;userZoomed=true;targetZoom=THREE.MathUtils.clamp(camera.position.z*.74,MINZ,maxZ)};
 document.querySelector('#zoomOut').onclick=()=>{spinning=false;userZoomed=true;targetZoom=THREE.MathUtils.clamp(camera.position.z*1.35,MINZ,maxZ)};
 async function setPlanet(p,resetView=true){
-  planet=p;lastTier='';
+  planet=p;
   document.querySelector('#marsBtn').classList.toggle('active',p==='mars');
   document.querySelector('#earthBtn').classList.toggle('active',p==='earth');
   markerGroup.visible=p==='mars';
+  finishPatchFade();
   if(patch)patch.visible=p==='mars'&&camera.position.z<=2.45;
   atmo.material.color.set(p==='mars'?0xff7a45:0x4da3ff);
   document.querySelector('#info').style.display='none';
@@ -296,15 +337,13 @@ async function setPlanet(p,resetView=true){
     globe.rotation.set(.25,0,0);targetRot=null;userZoomed=false;
     targetZoom=fitDistance();spinning=true;
   }
-  status.textContent='Loading '+(p==='mars'?'Mars':'Earth')+'…';
   if(!textures[p])textures[p]=await loader.loadAsync('./textures/'+p+'.jpg');
   textures[p].colorSpace=THREE.SRGBColorSpace;
   globe.material.map=textures[p];globe.material.needsUpdate=true;
   if(p==='earth'){
-    try{await loadEarthData()}catch(e){status.textContent='Earth ready · outline data failed to load'}
-    lastTier='';updateEarthLayers();
+    try{await loadEarthData()}catch(e){console.warn('Earth outline data failed to load',e)}
+    updateEarthLayers();
   }else{
-    status.textContent='Mars ready · drag to orbit, zoom for NASA tiles, tap a yellow dot';
     patchKey='';buildPatch(true);
   }
 }
@@ -319,7 +358,6 @@ function flyTo(s){
   document.querySelector('#infoTitle').textContent=s.name+' — '+s.year;
   document.querySelector('#infoBody').textContent=s.body+' ('+s.lat.toFixed(2)+'°, '+s.lon.toFixed(2)+'°E) Surface panoramas live on the mission page.';
   document.querySelector('#infoLink').href=s.url;
-  status.textContent='Flying to '+s.name+'…';
 }
 /* Orbit drag + pinch. The moment a click/tap-drag (or pinch/wheel) starts,
    auto-spin stops for good until a planet button is tapped again. */
@@ -387,12 +425,13 @@ function tick(){
     let d=targetRot.y-globe.rotation.y;d=Math.atan2(Math.sin(d),Math.cos(d));
     globe.rotation.y+=d*.06;
     if(Math.abs(d)<.01&&Math.abs(targetRot.x-globe.rotation.x)<.01){
-      targetRot=null;status.textContent='Arrived · drag to look around, zoom for NASA tiles'}
+      targetRot=null}
   }
   // landing dots: big when zoomed out, shrinking as terrain detail takes over
   const ms=THREE.MathUtils.clamp((camera.position.z-.95)/2.4,.30,1);
   for(const g of markerGroup.children)g.scale.setScalar(ms);
   applyWorldOffset();
+  updatePatchFade();
   updateEarthLayers();
   renderer.render(scene,camera);
   updateLabels();

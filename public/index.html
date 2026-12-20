@@ -11,7 +11,8 @@ body{font-family:system-ui,sans-serif;background:var(--bg);color:var(--text)}
 .label.country{font-size:13px;letter-spacing:.04em;text-transform:uppercase}
 .label.state{font-size:12px;color:#cfe9ff}
 .label.city{font-size:12px;font-weight:550}
-.label.site{font-size:12px;color:#ffd166;transform:translate(10px,-50%)}
+.label.site{font-size:12px;color:#ffd166}
+.label.landmark{font-size:12px;color:#7ee2ff}
 .panel{position:fixed;z-index:2;background:var(--panel);border:1px solid var(--border);backdrop-filter:blur(10px)}
 /* Floating controls, no header bar (Andrew, Dec 15 2026): the Mars/Earth
    switcher sits top-left on the SAME level as the Service Launcher's
@@ -30,6 +31,13 @@ button.active{background:var(--accent);color:white;border-color:var(--accent)}bu
 #info{right:16px;bottom:44px;width:min(360px,calc(100vw - 32px));display:none;border-radius:16px;padding:14px 16px;z-index:3}
 #info h2{margin:0 28px 6px 0;font-size:19px}#info p{color:var(--muted);line-height:1.5;margin:0 0 8px}#info a{color:var(--accent)}
 #infoClose{position:absolute;top:8px;right:8px;width:32px;height:32px;padding:0;border-radius:50%}
+#landBtn{display:none;width:100%;margin:2px 0 10px;background:var(--accent);color:#fff;border-color:var(--accent);padding:11px 16px;font-size:15px}
+#pano{position:fixed;inset:0;z-index:5;display:none;background:#1a0f08}
+#panoCanvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor:grab}
+#panoBar{position:absolute;top:calc(env(safe-area-inset-top,0px) + 10px);left:12px;right:76px;background:var(--panel);border:1px solid var(--border);border-radius:14px;padding:10px 14px;backdrop-filter:blur(10px)}
+#panoBar b{display:block;font-size:16px}#panoBar span{color:var(--muted);font-size:12px;line-height:1.4}
+#panoClose{position:absolute;top:calc(env(safe-area-inset-top,0px) + 10px);right:12px;width:52px;height:52px;padding:0;border-radius:50%;background:var(--panel);font-size:20px;backdrop-filter:blur(10px)}
+#panoHint{position:absolute;left:50%;bottom:calc(env(safe-area-inset-bottom,0px) + 16px);transform:translateX(-50%);background:var(--panel);border:1px solid var(--border);border-radius:999px;padding:7px 14px;font-size:12px;color:var(--muted);white-space:nowrap;backdrop-filter:blur(10px)}
 #attrib{right:12px;bottom:12px;font-size:11px;color:var(--muted);text-align:right;text-shadow:0 1px 2px rgba(0,0,0,.5)}
 @media(max-width:700px){#attrib{display:none}#info{bottom:calc(env(safe-area-inset-bottom,0px) + 16px)}button{padding:8px 13px}
 #hud .switcher{gap:2px;padding:3px;max-width:calc(100vw - 242px)}
@@ -42,8 +50,12 @@ button.active{background:var(--accent);color:white;border-color:var(--accent)}bu
 <div class="switcher"><button id="marsBtn" class="active"><span class="planetIcon">🔴 </span>Mars</button><button id="earthBtn"><span class="planetIcon">🌍 </span>Earth</button></div>
 <div class="right"><button id="zoomIn" aria-label="Zoom in">+</button><button id="zoomOut" aria-label="Zoom out">−</button></div>
 </header>
-<div id="attrib">Mars tiles: NASA/JPL/USGS Mars Trek<br>Earth outlines: Natural Earth (public domain)</div>
-<aside class="panel" id="info"><button id="infoClose" aria-label="Close">✕</button><h2 id="infoTitle"></h2><p id="infoBody"></p><p><a id="infoLink" target="_blank" rel="noopener">NASA / mission page ↗</a></p></aside>
+<div id="attrib">Mars tiles: NASA/JPL/USGS Mars Trek · panoramas: NASA/JPL-Caltech<br>Earth outlines: Natural Earth (public domain)</div>
+<aside class="panel" id="info"><button id="infoClose" aria-label="Close">✕</button><h2 id="infoTitle"></h2><button id="landBtn">🧑‍🚀 Land here — 360° Street View</button><p id="infoBody"></p><p><a id="infoLink" target="_blank" rel="noopener">NASA / mission page ↗</a></p></aside>
+<div id="pano"><canvas id="panoCanvas" aria-label="360 degree surface panorama"></canvas>
+<div id="panoBar"><b id="panoTitle"></b><span id="panoCaption"></span></div>
+<button id="panoClose" aria-label="Close panorama">✕</button>
+<div id="panoHint">Drag to look around · pinch to zoom</div></div>
 <script type="importmap">{"imports":{"three":"./vendor/three.module.js"}}</script>
 <script type="module">
 import * as THREE from 'three';
@@ -76,12 +88,12 @@ function applyWorldOffset(){
   world.position.y=baseOffsetY*f*f*(3-2*f);
 }
 const sites=[
-{name:'Perseverance',lat:18.44,lon:77.45,year:'2021 · Jezero Crater',body:'NASA rover hunting ancient life signs and caching samples. Ingenuity helicopter flew nearby.',url:'https://science.nasa.gov/mission/mars-2020-perseverance/'},
-{name:'Curiosity',lat:-4.59,lon:137.44,year:'2012 · Gale Crater',body:'Car-sized rover climbing Mount Sharp, reading Mars’ climate history layer by layer.',url:'https://science.nasa.gov/mission/msl-curiosity/'},
-{name:'InSight',lat:4.5,lon:135.62,year:'2018 · Elysium Planitia',body:'Lander that listened to marsquakes and measured the planet’s interior.',url:'https://science.nasa.gov/mission/insight/'},
-{name:'Opportunity',lat:-1.95,lon:354.47,year:'2004 · Meridiani Planum',body:'90-day rover that lasted nearly 15 years.',url:'https://science.nasa.gov/mission/mars-exploration-rovers-spirit-and-opportunity/'},
-{name:'Spirit',lat:-14.57,lon:175.47,year:'2004 · Gusev Crater',body:'Opportunity’s twin, explored Columbia Hills.',url:'https://science.nasa.gov/mission/mars-exploration-rovers-spirit-and-opportunity/'},
-{name:'Viking 1',lat:22.48,lon:312.05,year:'1976 · Chryse Planitia',body:'First successful Mars lander; first close-up surface photos.',url:'https://science.nasa.gov/mission/viking-1/'},
+{name:'Perseverance',pano:'perseverance',panoCaption:'Mastcam-Z first 360° panorama, Jezero Crater sol 3 · NASA/JPL-Caltech/ASU/MSSS (PIA24264)',lat:18.44,lon:77.45,year:'2021 · Jezero Crater',body:'NASA rover hunting ancient life signs and caching samples. Ingenuity helicopter flew nearby.',url:'https://science.nasa.gov/mission/mars-2020-perseverance/'},
+{name:'Curiosity',pano:'curiosity',panoCaption:'Mastcam 360° atop Mont Mercou, Gale Crater sol 3090 · NASA/JPL-Caltech/MSSS (PIA24626)',lat:-4.59,lon:137.44,year:'2012 · Gale Crater',body:'Car-sized rover climbing Mount Sharp, reading Mars’ climate history layer by layer.',url:'https://science.nasa.gov/mission/msl-curiosity/'},
+{name:'InSight',pano:'insight',panoCaption:'290° arm-camera panorama, Homestead Hollow sol 14 · NASA/JPL-Caltech (PIA23136)',lat:4.5,lon:135.62,year:'2018 · Elysium Planitia',body:'Lander that listened to marsquakes and measured the planet’s interior.',url:'https://science.nasa.gov/mission/insight/'},
+{name:'Opportunity',pano:'opportunity',panoCaption:'Pancam Legacy Pan, final panorama sols 5084–5111 · NASA/JPL-Caltech/Cornell/ASU (PIA22909)',lat:-1.95,lon:354.47,year:'2004 · Meridiani Planum',body:'90-day rover that lasted nearly 15 years.',url:'https://science.nasa.gov/mission/mars-exploration-rovers-spirit-and-opportunity/'},
+{name:'Spirit',pano:'spirit',panoCaption:'Pancam Winter Haven panorama, Gusev Crater · NASA/JPL-Caltech/Cornell (PIA16440)',lat:-14.57,lon:175.47,year:'2004 · Gusev Crater',body:'Opportunity’s twin, explored Columbia Hills.',url:'https://science.nasa.gov/mission/mars-exploration-rovers-spirit-and-opportunity/'},
+{name:'Viking 1',pano:'viking1',panoCaption:'Camera 1 morning mosaic (B/W, salmon-tinted), Chryse Planitia 1976 · NASA/JPL (PIA03163)',lat:22.48,lon:312.05,year:'1976 · Chryse Planitia',body:'First successful Mars lander; first close-up surface photos.',url:'https://science.nasa.gov/mission/viking-1/'},
 {name:'Olympus Mons',lat:18.65,lon:226.2,year:'Tallest volcano',body:'About 2.5× Everest, roughly the size of France.',url:'https://trek.nasa.gov/mars/'},
 {name:'Valles Marineris',lat:-13.9,lon:300.8,year:'Grand canyon of Mars',body:'A canyon system stretching about a quarter of the planet’s circumference.',url:'https://trek.nasa.gov/mars/'}];
 const markerGroup=new THREE.Group();globe.add(markerGroup);
@@ -96,6 +108,21 @@ for(const s of sites){
   const hit=new THREE.Mesh(new THREE.SphereGeometry(.095,10,10),new THREE.MeshBasicMaterial({visible:false}));
   hit.userData.site=s;g.add(halo,dot,hit);markerGroup.add(g);hitProxies.push(hit);
 }
+/* Earth landmarks (Andrew, Dec 20 2026): Everest, Niagara Falls, Eiffel
+   Tower — cyan dots, tap to fly there, same info card as Mars sites. */
+const landmarks=[
+{name:'Mount Everest',lat:27.9881,lon:86.9250,year:'8,849 m · Himalayas',body:'Highest mountain on Earth, on the Nepal–China border. The summit is in the jet stream.',url:'https://en.wikipedia.org/wiki/Mount_Everest'},
+{name:'Niagara Falls',lat:43.0962,lon:-79.0377,year:'Ontario / New York',body:'Horseshoe Falls drops about 51 m; roughly 2,800 tonnes of water go over every second.',url:'https://en.wikipedia.org/wiki/Niagara_Falls'},
+{name:'Eiffel Tower',lat:48.8584,lon:2.2945,year:'330 m · Paris, 1889',body:'Iron lattice tower built for the 1889 World’s Fair; it grows about 15 cm taller in summer heat.',url:'https://en.wikipedia.org/wiki/Eiffel_Tower'}];
+const landmarkGroup=new THREE.Group();landmarkGroup.visible=false;globe.add(landmarkGroup);
+const landmarkHits=[];
+for(const s of landmarks){
+  const g=new THREE.Group();g.position.copy(latLon(s.lat,s.lon));
+  const halo=new THREE.Mesh(new THREE.SphereGeometry(.058,20,20),new THREE.MeshBasicMaterial({color:0x7ee2ff,transparent:true,opacity:.32,depthWrite:false}));
+  const dot=new THREE.Mesh(new THREE.SphereGeometry(.040,20,20),new THREE.MeshBasicMaterial({color:0x7ee2ff}));
+  const hit=new THREE.Mesh(new THREE.SphereGeometry(.095,10,10),new THREE.MeshBasicMaterial({visible:false}));
+  hit.userData.site=s;g.add(halo,dot,hit);landmarkGroup.add(g);landmarkHits.push(hit);
+}
 /* ---- NASA Mars Trek WMTS tile patch: real zoom detail, Auto only ----
    Equirectangular grid, 2x1 tiles at level 0, tile lon span = 180/2^L degrees.
    Viking MDIM 2.1 color to L7; MRO CTX 5 m mosaic to L11 composited over
@@ -106,6 +133,28 @@ const LAYERS={viking:{path:'Mars_Viking_MDIM21_ClrMosaic_global_232m',ext:'jpg'}
 ctx:{path:'CTX_beta01_uncontrolled_5m_Caltech',ext:'png'}};
 let patch=null,patchLevel=null,patchFade=null,patchKey='',patchBusy=false,tileCache=new Map(),ctxTemplate=null;
 async function ensureCtxTemplate(){if(ctxTemplate!==null)return ctxTemplate;try{const xml=await(await fetch(TREK+LAYERS.ctx.path+'/1.0.0/WMTSCapabilities.xml')).text();const m=xml.match(/template="([^"]+)"/);ctxTemplate=m?m[1]:''}catch(e){ctxTemplate=''}return ctxTemplate}
+/* Consistent bright-orange Mars (Andrew, Dec 20 2026): the zoomed-out base
+   texture is a bright-orange stylized map, but the real zoom tiles are not —
+   Viking MDIM color is a brown-grey calibrated mosaic and CTX is plain
+   grayscale, so Mars changed colour as you zoomed. Every tile patch is now
+   graded onto the same bright-orange ramp (luminance -> orange, blended
+   with a boosted original) so the colour holds at every zoom. Detail and
+   shading come from the real tiles; only the palette is unified. */
+function gradeMarsCanvas(cnv){
+  const c=cnv.getContext('2d'),img=c.getImageData(0,0,cnv.width,cnv.height),d=img.data;
+  const stops=[[0,74,32,14],[.35,164,72,30],[.62,219,116,52],[.85,244,164,96],[1,255,205,150]];
+  for(let i=0;i<d.length;i+=4){
+    const r=d[i],g=d[i+1],b=d[i+2];
+    const lum=(.2126*r+.7152*g+.0722*b)/255;
+    let k=0;while(k<stops.length-2&&lum>stops[k+1][0])k++;
+    const a=stops[k],e=stops[k+1],t=THREE.MathUtils.clamp((lum-a[0])/(e[0]-a[0]),0,1);
+    const blend=.74;
+    d[i]  =(a[1]+(e[1]-a[1])*t)*blend+Math.min(255,r*1.22)*(1-blend);
+    d[i+1]=(a[2]+(e[2]-a[2])*t)*blend+g*.94*(1-blend);
+    d[i+2]=(a[3]+(e[3]-a[3])*t)*blend+b*.70*(1-blend);
+  }
+  c.putImageData(img,0,0);
+}
 const alphaCanvas=document.createElement('canvas');alphaCanvas.width=alphaCanvas.height=256;
 {const a=alphaCanvas.getContext('2d'),g=a.createRadialGradient(128,128,70,128,128,150);g.addColorStop(0,'#fff');g.addColorStop(.82,'#fff');g.addColorStop(1,'#000');a.fillStyle=g;a.fillRect(0,0,256,256)}
 const alphaTex=new THREE.CanvasTexture(alphaCanvas);
@@ -180,7 +229,7 @@ patchBusy=true;patchKey=key;
 const tileSpan=180/Math.pow(2,level),cols=Math.ceil(spanLon/tileSpan)+1,rows=Math.ceil(spanLat/tileSpan)+1;
 const x0=Math.floor((lon-spanLon/2+180)/tileSpan),y0=Math.floor((90-(lat+spanLat/2))/tileSpan);
 const px=256,cnv=document.createElement('canvas');cnv.width=cols*px;cnv.height=rows*px;
-const ctx2=cnv.getContext('2d');ctx2.fillStyle='#8a4a2b';ctx2.fillRect(0,0,cnv.width,cnv.height);
+const ctx2=cnv.getContext('2d');ctx2.fillStyle='#c05a28';ctx2.fillRect(0,0,cnv.width,cnv.height);
 const lonWest=x0*tileSpan-180,latNorth=90-y0*tileSpan;
 const jobs=[];
 const drawLayer=(layer,lvl)=>{const ts=180/Math.pow(2,lvl),mx=Math.pow(2,lvl+1),my=Math.pow(2,lvl);
@@ -193,6 +242,7 @@ jobs.push(tileImage(url).then(im=>{if(im)ctx2.drawImage(im,dx,dy,ts/tileSpan*px,
 if(level<=7)drawLayer('viking',level);
 else{drawLayer('viking',7);await Promise.all(jobs.splice(0));await ensureCtxTemplate();drawLayer('ctx',level)}
 await Promise.all(jobs);
+gradeMarsCanvas(cnv);
 if(key!==patchKey){patchBusy=false;return}
 const tex=new THREE.CanvasTexture(cnv);tex.colorSpace=THREE.SRGBColorSpace;tex.anisotropy=renderer.capabilities.getMaxAnisotropy();
 const geo=new THREE.SphereGeometry(1.003,64,40,(lonWest+180)*Math.PI/180,cols*tileSpan*Math.PI/180,(90-latNorth)*Math.PI/180,rows*tileSpan*Math.PI/180);
@@ -291,7 +341,9 @@ function updateLabels(){
   const z=camera.position.z,cands=[];
   if(planet==='mars'){
     for(const s of sites)cands.push({text:s.name,lat:s.lat,lon:s.lon,cls:'site',score:1});
-  }else if(earthData.countries){
+  }else{
+    for(const s of landmarks)cands.push({text:s.name,lat:s.lat,lon:s.lon,cls:'landmark',score:500});
+    if(earthData.countries){
     const{lat:clat,lon:clon}=centerLatLon();
     const dist=(lat,lon)=>{let d=Math.abs(lon-clon);if(d>180)d=360-d;return Math.hypot(lat-clat,d*Math.cos(clat*Math.PI/180))};
     { // country names persistent too: major countries even fully zoomed out
@@ -309,20 +361,27 @@ function updateLabels(){
         if((p.p>=minPop||p.c)&&dist(lat,lon)<45)
           cands.push({text:p.n,lat,lon,cls:'city',score:Math.log10(p.p+10)*22-dist(lat,lon)*1.4+(p.c?14:0)})}
     }
+    }
   }
   cands.sort((a,b)=>b.score-a.score);
   const placed=[];let used=0;
-  const cap=planet==='mars'?8:z>3.6?18:z>2.7?26:z>2.0?44:64;
+  const cap=planet==='mars'?8:z>3.6?21:z>2.7?29:z>2.0?47:67;
   for(const c of cands){
     if(used>=cap)break;
     const pt=projectLabel(c.lat,c.lon);if(!pt)continue;
     const w=c.text.length*(c.cls==='country'?8.5:7)+14,h=19;
-    const x0=c.cls==='site'?pt.x+8:pt.x-w/2;
-    if(placed.some(r=>x0<r.x+r.w&&x0+w>r.x&&pt.y-h/2<r.y+r.h&&pt.y+h/2>r.y))continue;
-    placed.push({x:x0,y:pt.y-h/2,w,h});
+    /* Site/landmark names (Andrew, Dec 20 2026): beside the dot when
+       zoomed out, underneath it when zoomed in — never overlapping the
+       dot itself (offset clears the dot's on-screen radius). */
+    const dotted=c.cls==='site'||c.cls==='landmark';
+    const under=dotted&&z<=2.0,side=dotted&&!under;
+    const x0=side?pt.x+26:pt.x-w/2, y0=under?pt.y+24:pt.y-h/2;
+    if(placed.some(r=>x0<r.x+r.w&&x0+w>r.x&&y0<r.y+r.h&&y0+h>r.y))continue;
+    placed.push({x:x0,y:y0,w,h});
     const el=getLabel(used++);
     el.className='label '+c.cls;el.textContent=c.text;
     el.style.left=pt.x+'px';el.style.top=pt.y+'px';
+    el.style.transform=side?'translate(26px,-50%)':under?'translate(-50%,24px)':'translate(-50%,-50%)';
     el.style.opacity=Math.min(1,(pt.facing-.22)*3.2).toFixed(2);
     el.style.display='block';
   }
@@ -334,7 +393,7 @@ async function setPlanet(p,resetView=true){
   planet=p;
   document.querySelector('#marsBtn').classList.toggle('active',p==='mars');
   document.querySelector('#earthBtn').classList.toggle('active',p==='earth');
-  markerGroup.visible=p==='mars';
+  markerGroup.visible=p==='mars';landmarkGroup.visible=p==='earth';
   finishPatchFade();
   if(patch)patch.visible=p==='mars'&&camera.position.z<=2.45;
   atmo.material.color.set(p==='mars'?0xff7a45:0x4da3ff);
@@ -356,14 +415,17 @@ async function setPlanet(p,resetView=true){
 document.querySelector('#marsBtn').onclick=()=>setPlanet('mars');
 document.querySelector('#earthBtn').onclick=()=>setPlanet('earth');
 document.querySelector('#infoClose').onclick=()=>document.querySelector('#info').style.display='none';
+let currentSite=null;
 function flyTo(s){
+  currentSite=s;
   targetZoom=1.5;userZoomed=true;spinning=false;
   const v=latLon(s.lat,s.lon,1);
   targetRot={x:Math.asin(THREE.MathUtils.clamp(v.y,-1,1)),y:Math.atan2(-v.x,v.z)}; // Ry(y) sends v to +z only with -v.x; +v.x mirrors lon (Olympus->Viking)
   const info=document.querySelector('#info');info.style.display='block';
   document.querySelector('#infoTitle').textContent=s.name+' — '+s.year;
-  document.querySelector('#infoBody').textContent=s.body+' ('+s.lat.toFixed(2)+'°, '+s.lon.toFixed(2)+'°E) Surface panoramas live on the mission page.';
-  document.querySelector('#infoLink').href=s.url;
+  document.querySelector('#infoBody').textContent=s.body+' ('+s.lat.toFixed(2)+'°, '+s.lon.toFixed(2)+'°E)'+(s.pano?' Tap Land here to stand on the surface in 360°.':'');
+  document.querySelector('#landBtn').style.display=s.pano?'block':'none';
+  const il=document.querySelector('#infoLink');il.href=s.url;il.textContent=s.pano?'NASA / mission page ↗':'More about this place ↗';
 }
 /* Orbit drag + pinch. The moment a click/tap-drag (or pinch/wheel) starts,
    auto-spin stops for good until a planet button is tapped again. */
@@ -395,11 +457,11 @@ canvas.addEventListener('pointermove',e=>{
 function endPointer(e){
   const wasTap=pointers.size===1&&dragMoved<7&&Date.now()-downAt<450;
   pointers.delete(e.pointerId);pinchDist=0;
-  if(wasTap&&planet==='mars'){
+  if(wasTap){
     const ray=new THREE.Raycaster(),mouse=new THREE.Vector2(
       e.clientX/innerWidth*2-1,-(e.clientY/innerHeight)*2+1);
     ray.setFromCamera(mouse,camera);
-    const hit=ray.intersectObjects(hitProxies,false)[0];
+    const hit=ray.intersectObjects(planet==='mars'?hitProxies:landmarkHits,false)[0];
     if(hit)flyTo(hit.object.userData.site);
   }
 }
@@ -410,10 +472,75 @@ canvas.addEventListener('wheel',e=>{
   camera.position.z=THREE.MathUtils.clamp(camera.position.z+e.deltaY*.0016*(camera.position.z-.9),MINZ,maxZ);
 },{passive:false});
 canvas.addEventListener('contextmenu',e=>e.preventDefault());
+/* ---- Mars Street View (Andrew, Dec 20 2026): land at a site and stand
+   inside its real NASA 360 panorama. Cylindrical NASA mosaics are padded
+   to equirectangular skyboxes in public/panos/ (tools/make_panos.py). ---- */
+const panoEl=document.querySelector('#pano'),panoCanvas=document.querySelector('#panoCanvas');
+const panoRenderer=new THREE.WebGLRenderer({canvas:panoCanvas,antialias:true});
+panoRenderer.setPixelRatio(Math.min(devicePixelRatio,2));
+const panoScene=new THREE.Scene();
+const panoCam=new THREE.PerspectiveCamera(75,1,.1,50);
+const panoSphere=new THREE.Mesh(new THREE.SphereGeometry(10,64,40),
+  new THREE.MeshBasicMaterial({side:THREE.BackSide}));
+panoScene.add(panoSphere);
+let panoOpen=false,panoYaw=0,panoPitch=0;
+async function openPano(s){
+  panoOpen=true;panoYaw=0;panoPitch=0;panoCam.fov=75;panoCam.updateProjectionMatrix();
+  panoEl.style.display='block';
+  document.querySelector('#panoTitle').textContent='🧑‍🚀 '+s.name+' — surface Street View';
+  const cap=document.querySelector('#panoCaption');
+  cap.textContent='Loading panorama… 0%';
+  panoRenderer.setSize(innerWidth,innerHeight);
+  panoCam.aspect=innerWidth/innerHeight;panoCam.updateProjectionMatrix();
+  try{
+    const res=await fetch('./panos/'+s.pano+'.jpg');
+    const total=+res.headers.get('content-length')||0;
+    const reader=res.body.getReader(),chunks=[];let got=0;
+    for(;;){const{done,value}=await reader.read();if(done)break;
+      chunks.push(value);got+=value.length;
+      if(total)cap.textContent='Loading panorama… '+Math.round(got/total*100)+'%';}
+    const url=URL.createObjectURL(new Blob(chunks,{type:'image/jpeg'}));
+    const tex=await loader.loadAsync(url);URL.revokeObjectURL(url);
+    tex.colorSpace=THREE.SRGBColorSpace;
+    if(panoSphere.material.map)panoSphere.material.map.dispose();
+    panoSphere.material.map=tex;panoSphere.material.needsUpdate=true;
+    cap.textContent=s.panoCaption+' · Drag to look around.';
+  }catch(e){cap.textContent='Panorama failed to load — check connection and tap Land here again.'}
+}
+function closePano(){panoOpen=false;panoEl.style.display='none'}
+document.querySelector('#landBtn').onclick=()=>{if(currentSite&&currentSite.pano)openPano(currentSite)};
+document.querySelector('#panoClose').onclick=closePano;
+addEventListener('keydown',e=>{if(e.key==='Escape')closePano()});
+const panoPointers=new Map();let panoPinch=0;
+panoCanvas.addEventListener('pointerdown',e=>{e.preventDefault();
+  panoPointers.set(e.pointerId,{x:e.clientX,y:e.clientY});panoPinch=0;
+  try{panoCanvas.setPointerCapture(e.pointerId)}catch(_){}});
+panoCanvas.addEventListener('pointermove',e=>{
+  if(!panoPointers.has(e.pointerId))return;e.preventDefault();
+  const prev=panoPointers.get(e.pointerId);
+  panoPointers.set(e.pointerId,{x:e.clientX,y:e.clientY});
+  if(panoPointers.size===2){
+    const[a,b]=[...panoPointers.values()],d=Math.hypot(a.x-b.x,a.y-b.y);
+    if(panoPinch>0){panoCam.fov=THREE.MathUtils.clamp(panoCam.fov-(d-panoPinch)*.12,35,90);
+      panoCam.updateProjectionMatrix()}
+    panoPinch=d;return;
+  }
+  const sens=.16*panoCam.fov/75;
+  panoYaw-=(e.clientX-prev.x)*sens*Math.PI/180*2.2;
+  panoPitch=THREE.MathUtils.clamp(panoPitch+(e.clientY-prev.y)*sens*Math.PI/180*2.2,-1.35,1.35);
+});
+const panoEnd=e=>{panoPointers.delete(e.pointerId);panoPinch=0};
+panoCanvas.addEventListener('pointerup',panoEnd);
+panoCanvas.addEventListener('pointercancel',panoEnd);
+panoCanvas.addEventListener('wheel',e=>{e.preventDefault();
+  panoCam.fov=THREE.MathUtils.clamp(panoCam.fov+e.deltaY*.04,35,90);
+  panoCam.updateProjectionMatrix()},{passive:false});
 function resize(){
   renderer.setSize(innerWidth,innerHeight);
   camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();
   fitDistance();
+  panoRenderer.setSize(innerWidth,innerHeight);
+  panoCam.aspect=innerWidth/innerHeight;panoCam.updateProjectionMatrix();
   if(!userZoomed)camera.position.z=fitZ;
   applyWorldOffset();
 }
@@ -436,11 +563,17 @@ function tick(){
   // landing dots: big when zoomed out, shrinking as terrain detail takes over
   const ms=THREE.MathUtils.clamp((camera.position.z-.95)/2.4,.30,1);
   for(const g of markerGroup.children)g.scale.setScalar(ms);
+  for(const g of landmarkGroup.children)g.scale.setScalar(ms);
   applyWorldOffset();
   updatePatchFade();
   updateEarthLayers();
-  renderer.render(scene,camera);
-  updateLabels();
+  if(panoOpen){
+    panoCam.rotation.order='YXZ';panoCam.rotation.y=panoYaw;panoCam.rotation.x=panoPitch;
+    panoRenderer.render(panoScene,panoCam);
+  }else{
+    renderer.render(scene,camera);
+    updateLabels();
+  }
 }
 setPlanet('mars',false).then(()=>{
   globe.rotation.set(.25,0,0);spinning=true;userZoomed=false;
@@ -452,6 +585,7 @@ setPlanet('mars',false).then(()=>{
   const site=sites.find(s=>s.name.toLowerCase()===(q.get('site')||'').toLowerCase());
   if(site&&planet==='mars'){flyTo(site);if(q.get('zoom'))targetZoom=camera.position.z}
   patchKey='';buildPatch(true);
+  if(site&&site.pano&&q.get('pano')==='1')openPano(site);
 });
 tick();
 </script></body></html>

@@ -34,8 +34,8 @@ check("viewport-fit cover for safe-area", "viewport-fit=cover" in html)
 # R = Rx(lat) * Ry(atan2(-x, z)) sends the site vector to camera-facing +z.
 import math
 check("flyTo uses atan2(-v.x,v.z)", "Math.atan2(-v.x,v.z)" in html)
-sites = re.findall(r"name:'([^']+)',lat:([\-0-9.]+),lon:([0-9.]+)", html)
-check("8 sites parsed", len(sites) == 8)
+sites = re.findall(r"name:'([^']+)',(?:pano:'[^']+',panoCaption:'[^']+',)?lat:([\-0-9.]+),lon:([\-0-9.]+)", html)
+check("11 sites+landmarks parsed", len(sites) == 11)
 for name, lat_s, lon_s in sites:
     lat, lon = math.radians(float(lat_s)), math.radians(float(lon_s))
     v = (math.cos(lat) * math.cos(lon), math.sin(lat),
@@ -95,6 +95,39 @@ check("no status bubble", 'id="status"' not in html and "status.textContent" not
 for token in ("startPatchFade", "pixelTexture", "THREE.NearestFilter",
               "updatePatchFade()", "fadePatchOut", "patchLevel!==level"):
     check(f"patch fade token {token}", token in html)
+
+# Consistent bright-orange Mars (Dec 20 2026): tile patches graded onto the
+# bright-orange ramp so Viking brown-grey / CTX grey match the base texture
+for token in ("gradeMarsCanvas(cnv)", "function gradeMarsCanvas",
+              "ctx2.fillStyle='#c05a28'"):
+    check(f"orange grade token {token}", token in html)
+
+# Mars Street View: land at 6 sites inside real NASA 360 panoramas,
+# padded equirectangular skyboxes vendored in public/panos/
+for token in ("landBtn", "openPano", "panoSphere", "THREE.BackSide",
+              "Loading panorama", "panoClose"):
+    check(f"street view token {token}", token in html)
+import glob
+panos = sorted(os.path.basename(x) for x in glob.glob(
+    os.path.join(ROOT, "public", "panos", "*.jpg")))
+check("6 vendored panoramas", panos == ["curiosity.jpg", "insight.jpg",
+      "opportunity.jpg", "perseverance.jpg", "spirit.jpg", "viking1.jpg"])
+for name in panos:
+    with open(os.path.join(ROOT, "public", "panos", name), "rb") as fh:
+        check(f"pano {name} is JPEG", fh.read(2) == b"\xff\xd8")
+check("6 sites carry pano field", html.count("panoCaption:'") == 6)
+
+# Site/landmark names: beside dot zoomed out, underneath zoomed in,
+# offset clear of the dot (Dec 20 2026)
+for token in ("under=dotted&&z<=2.0", "translate(26px,-50%)",
+              "translate(-50%,24px)"):
+    check(f"label placement token {token}", token in html)
+check("old overlapping site label gone", "translate(10px,-50%)" not in html)
+
+# Earth landmarks: Everest, Niagara Falls, Eiffel Tower (Dec 20 2026)
+for token in ("Mount Everest", "Niagara Falls", "Eiffel Tower",
+              "landmarkHits", "cls:'landmark'"):
+    check(f"landmark token {token}", token in html)
 
 # Version trackers agree
 version = open(os.path.join(ROOT, "VERSION")).read().strip()

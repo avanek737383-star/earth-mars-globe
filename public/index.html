@@ -200,36 +200,38 @@ patchBusy=false;
 if(!patch||patchLevel!==level){startPatchFade(cnv,tex,geo,level)}
 else{finishPatchFade();patch.geometry.dispose();patch.material.map.dispose();patch.geometry=geo;patch.material.map=tex;patch.material.opacity=1;patch.material.needsUpdate=true;patch.visible=true}
 }
-/* ---- Earth outlines & labels, revealed by zoom tier ----
+/* ---- Earth outlines & labels ----
    Bundled Natural Earth (public domain) GeoJSON, simplified and vendored in
-   ./data/ — no API keys, no tile service. Zoom in: country outlines first,
-   then states/provinces, then cities. Zoom back out and they fade away in
-   reverse. Tiers are camera distance z (smaller = closer). */
+   ./data/ — no API keys, no tile service. Country borders + major country
+   names are PERSISTENT at every zoom, including fully zoomed out (Andrew,
+   Dec 20 2026: zooming out must not fade them away to a bare texture).
+   Only the detail tiers fade by zoom: states/provinces, then cities.
+   Tiers are camera distance z (smaller = closer). */
 const earthGroup=new THREE.Group();earthGroup.visible=false;globe.add(earthGroup);
 const earthData={countries:null,states:null,cities:null};
 let earthLoading=null;
-function ringSegments(ring,out){
+function ringSegments(ring,out,r=1.006){
   for(let i=0;i<ring.length-1;i++){
     let[lon1,lat1]=ring[i],[lon2,lat2]=ring[i+1];
     let dLon=lon2-lon1;if(dLon>180)dLon-=360;if(dLon<-180)dLon+=360;
     const steps=Math.max(1,Math.ceil(Math.hypot(dLon,lat2-lat1)/1.5));
-    let prev=latLon(lat1,lon1,1.006);
+    let prev=latLon(lat1,lon1,r);
     for(let s=1;s<=steps;s++){
-      const cur=latLon(lat1+(lat2-lat1)*s/steps,lon1+dLon*s/steps,1.006);
+      const cur=latLon(lat1+(lat2-lat1)*s/steps,lon1+dLon*s/steps,r);
       out.push(prev.x,prev.y,prev.z,cur.x,cur.y,cur.z);prev=cur;
     }
   }
 }
-function outlineLines(features,color){
+function outlineLines(features,color,r=1.006,renderOrder=3){
   const pos=[];
   for(const f of features){
     const polys=f.geometry.type==='Polygon'?[f.geometry.coordinates]:f.geometry.coordinates;
-    for(const poly of polys)ringSegments(poly[0],pos);
+    for(const poly of polys)ringSegments(poly[0],pos,r);
   }
   const g=new THREE.BufferGeometry();
   g.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));
   const m=new THREE.LineBasicMaterial({color,transparent:true,opacity:0,depthWrite:false});
-  const lines=new THREE.LineSegments(g,m);lines.renderOrder=3;earthGroup.add(lines);
+  const lines=new THREE.LineSegments(g,m);lines.renderOrder=renderOrder;earthGroup.add(lines);
   return lines;
 }
 async function loadEarthData(){
@@ -239,7 +241,9 @@ async function loadEarthData(){
     const get=async n=>(await(await fetch('./data/'+n+'.geojson')).json()).features;
     const[countries,states,cities]=await Promise.all([get('countries'),get('states'),get('cities')]);
     earthData.countries=countries;earthData.states=states;earthData.cities=cities;
-    earthData.countryLines=outlineLines(countries,0xffffff);
+    // dark underlay first so the white border reads on ice/desert too
+    earthData.countryShadow=outlineLines(countries,0x0a1626,1.005,2);
+    earthData.countryLines=outlineLines(countries,0xffffff,1.007,3);
     earthData.stateLines=outlineLines(states,0x9fd8ff);
     const pos=[];
     for(const c of cities){const[lon,lat]=c.geometry.coordinates;const v=latLon(lat,lon,1.008);pos.push(v.x,v.y,v.z)}
@@ -259,7 +263,9 @@ function updateEarthLayers(){
   if(!on)return;
   const z=camera.position.z;
   if(earthData.countries){
-    earthData.countryLines.material.opacity=.9*fade(z,3.9,3.35);
+    // persistent: borders never fade out with zoom (only detail tiers do)
+    earthData.countryShadow.material.opacity=.55;
+    earthData.countryLines.material.opacity=.92;
     earthData.stateLines.material.opacity=.65*fade(z,2.55,2.05);
     earthData.cityPoints.material.opacity=fade(z,1.9,1.55);
   }
@@ -288,8 +294,8 @@ function updateLabels(){
   }else if(earthData.countries){
     const{lat:clat,lon:clon}=centerLatLon();
     const dist=(lat,lon)=>{let d=Math.abs(lon-clon);if(d>180)d=360-d;return Math.hypot(lat-clat,d*Math.cos(clat*Math.PI/180))};
-    if(z<=3.6){
-      const maxRank=z>2.7?3:z>2.0?5:7;
+    { // country names persistent too: major countries even fully zoomed out
+      const maxRank=z>3.6?2:z>2.7?3:z>2.0?5:7;
       for(const f of earthData.countries){const p=f.properties;
         if(p.r<=maxRank)cands.push({text:p.n,lat:p.y,lon:p.x,cls:'country',score:200-p.r*22-dist(p.y,p.x)*.6+(p.s||0)})}
     }
@@ -306,7 +312,7 @@ function updateLabels(){
   }
   cands.sort((a,b)=>b.score-a.score);
   const placed=[];let used=0;
-  const cap=planet==='mars'?8:z>2.7?26:z>2.0?44:64;
+  const cap=planet==='mars'?8:z>3.6?18:z>2.7?26:z>2.0?44:64;
   for(const c of cands){
     if(used>=cap)break;
     const pt=projectLabel(c.lat,c.lon);if(!pt)continue;

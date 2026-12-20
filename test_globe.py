@@ -61,10 +61,18 @@ check("fit-to-viewport start", "fitDistance" in html and "baseOffsetY" in html)
 # Big yellow landing dots
 check("big marker dot", "SphereGeometry(.040" in html)
 
-# Earth zoom tiers, in order, reversible by the same thresholds
+# Earth detail tiers fade by zoom (states, cities); country borders + major
+# country names are persistent at every zoom incl. fully zoomed out
+# (Andrew, Dec 20 2026 — zooming out faded them to a bare texture).
 for token in ("./data/'+n+'.geojson", "get('countries')", "get('states')", "get('cities')",
-              "fade(z,3.9,3.35)", "fade(z,2.55,2.05)", "fade(z,1.9,1.55)"):
+              "fade(z,2.55,2.05)", "fade(z,1.9,1.55)"):
     check(f"earth tier token {token}", token in html)
+check("country borders persistent (no zoom fade)",
+      "countryLines.material.opacity=.92" in html
+      and "fade(z,3.9,3.35)" not in html)
+check("country border dark underlay", "countryShadow" in html)
+check("country names persistent zoomed out",
+      "maxRank=z>3.6?2" in html and "if(z<=3.6){" not in html)
 
 # Vendored data is valid GeoJSON with the expected coverage
 expect = {"countries": 200, "states": 3000, "cities": 2500}

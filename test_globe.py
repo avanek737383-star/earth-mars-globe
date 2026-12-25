@@ -140,7 +140,7 @@ check("street view 1:1 finger tracking", "hfov/innerWidth" in html
 check("sky pans with planet (parallax)", "sky.rotation.y=-globe.rotation.y*.35" in html
       and "sky.add(new THREE.Points" in html)
 check("slow blurred dive to point", "function updateDive" in html
-      and "dur:wantsPano?2800:2200" in html and "blur(" in html)
+      and "2200" in html and "blur(" in html)
 check("pano preloads during dive, lands when ready",
       "loadPanoTexture(s).then" in html and "dive.pano&&!dive.ready" in html)
 check("dive cancels on drag", "cancelDive()" in html)
@@ -163,6 +163,30 @@ def jpeg_size(path):
 for name in ("perseverance", "insight", "spirit", "viking1"):
     check(f"pano {name} 8192 wide",
           jpeg_size(os.path.join(ROOT, "public", "panos", name + ".jpg")) == (8192, 4096))
+
+# v1.4.1 (Dec 25 2026): tap stays top-down, 360 only via explicit button;
+# one finger pans and never zooms (stale/palm second touches fake a pinch)
+check("tap stays top-down (flyTo default land=false)",
+      "function flyTo(s,land=false)" in html
+      and "if(hit)flyTo(hit.object.userData.site);" in html
+      and "Landing in 360" not in html)
+check("360 switch is explicit button dive",
+      "Switch to 360" in html
+      and "flyTo(currentSite,true)" in html)
+check("pano preloads while top-down, button reports readiness",
+      "panoReady" in html and "360° Street View loading" in html)
+check("one finger never zooms: stale pointer clear",
+      html.count("if(e.isPrimary)") == 2
+      and html.count("lostpointercapture") == 2)
+check("one finger never zooms: palm-edge second touch ignored",
+      "palmTouch" in html and html.count("palmTouch(e))return") == 2)
+check("pinch from fixed baseline with deadzone (globe+pano)",
+      "pinchBase.z*pinchBase.d/d" in html
+      and "panoPinchBase.fov*panoPinchBase.d/d" in html
+      and "Math.abs(d-pinchBase.d)>10" in html
+      and "Math.abs(d-panoPinchBase.d)>10" in html)
+check("pano one-finger guard + pitch clamp off the poles",
+      "if(panoPointers.size!==1)return" in html and "-1.13,1.13" in html)
 
 # Version trackers agree
 version = open(os.path.join(ROOT, "VERSION")).read().strip()

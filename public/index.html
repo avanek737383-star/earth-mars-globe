@@ -5,7 +5,7 @@
 *{box-sizing:border-box;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent}
 html,body{margin:0;height:100%;overflow:hidden;overscroll-behavior:none;touch-action:none}
 body{font-family:system-ui,sans-serif;background:var(--bg);color:var(--text)}
-#scene{position:fixed;inset:0;cursor:grab;touch-action:none}#scene:active{cursor:grabbing}
+#scene{position:fixed;inset:0;cursor:grab;touch-action:none;transition:filter .18s linear}#scene:active{cursor:grabbing}
 #labels{position:fixed;inset:0;z-index:1;pointer-events:none;overflow:hidden}
 .label{position:absolute;transform:translate(-50%,-50%);white-space:nowrap;font-weight:650;color:#fff;text-shadow:0 1px 3px rgba(0,0,0,.9),0 0 6px rgba(0,0,0,.65);pointer-events:none}
 .label.country{font-size:13px;letter-spacing:.04em;text-transform:uppercase}
@@ -32,12 +32,11 @@ button.active{background:var(--accent);color:white;border-color:var(--accent)}bu
 #info h2{margin:0 28px 6px 0;font-size:19px}#info p{color:var(--muted);line-height:1.5;margin:0 0 8px}#info a{color:var(--accent)}
 #infoClose{position:absolute;top:8px;right:8px;width:32px;height:32px;padding:0;border-radius:50%}
 #landBtn{display:none;width:100%;margin:2px 0 10px;background:var(--accent);color:#fff;border-color:var(--accent);padding:11px 16px;font-size:15px}
-#pano{position:fixed;inset:0;z-index:5;display:none;background:#1a0f08}
+#pano{position:fixed;inset:0;z-index:5;display:none;background:#1a0f08;opacity:0;transition:opacity .55s ease}
 #panoCanvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor:grab}
-#panoBar{position:absolute;top:calc(env(safe-area-inset-top,0px) + 10px);left:12px;right:76px;background:var(--panel);border:1px solid var(--border);border-radius:14px;padding:10px 14px;backdrop-filter:blur(10px)}
+#panoBar{position:absolute;top:calc(env(safe-area-inset-top,0px) + 72px);left:12px;right:12px;background:var(--panel);border:1px solid var(--border);border-radius:14px;padding:10px 14px;backdrop-filter:blur(10px)}
 #panoBar b{display:block;font-size:16px}#panoBar span{color:var(--muted);font-size:12px;line-height:1.4}
 #panoClose{position:absolute;top:calc(env(safe-area-inset-top,0px) + 10px);right:12px;width:52px;height:52px;padding:0;border-radius:50%;background:var(--panel);font-size:20px;backdrop-filter:blur(10px)}
-#panoHint{position:absolute;left:50%;bottom:calc(env(safe-area-inset-bottom,0px) + 16px);transform:translateX(-50%);background:var(--panel);border:1px solid var(--border);border-radius:999px;padding:7px 14px;font-size:12px;color:var(--muted);white-space:nowrap;backdrop-filter:blur(10px)}
 #attrib{right:12px;bottom:12px;font-size:11px;color:var(--muted);text-align:right;text-shadow:0 1px 2px rgba(0,0,0,.5)}
 @media(max-width:700px){#attrib{display:none}#info{bottom:calc(env(safe-area-inset-bottom,0px) + 16px)}button{padding:8px 13px}
 #hud .switcher{gap:2px;padding:3px;max-width:calc(100vw - 242px)}
@@ -55,7 +54,7 @@ button.active{background:var(--accent);color:white;border-color:var(--accent)}bu
 <div id="pano"><canvas id="panoCanvas" aria-label="360 degree surface panorama"></canvas>
 <div id="panoBar"><b id="panoTitle"></b><span id="panoCaption"></span></div>
 <button id="panoClose" aria-label="Close panorama">✕</button>
-<div id="panoHint">Drag to look around · pinch to zoom</div></div>
+</div>
 <script type="importmap">{"imports":{"three":"./vendor/three.module.js"}}</script>
 <script type="module">
 import * as THREE from 'three';
@@ -63,15 +62,20 @@ const canvas=document.querySelector('#scene'),labelsEl=document.querySelector('#
 const renderer=new THREE.WebGLRenderer({canvas,antialias:true});renderer.setPixelRatio(Math.min(devicePixelRatio,2));
 const scene=new THREE.Scene();const camera=new THREE.PerspectiveCamera(45,1,.1,100);
 scene.add(new THREE.AmbientLight(0xffffff,.75));const sun=new THREE.DirectionalLight(0xffffff,2.2);sun.position.set(5,2,4);scene.add(sun);
-// stars
-{const g=new THREE.BufferGeometry(),p=[];for(let i=0;i<1800;i++){const r=30+Math.random()*20,t=Math.random()*Math.PI*2,ph=Math.acos(2*Math.random()-1);p.push(r*Math.sin(ph)*Math.cos(t),r*Math.cos(ph),r*Math.sin(ph)*Math.sin(t))}g.setAttribute('position',new THREE.Float32BufferAttribute(p,3));scene.add(new THREE.Points(g,new THREE.PointsMaterial({color:0xffffff,size:.05})))}
+// stars in a sky group: pan the planet and the sky pans with it at
+// parallax depth (Andrew, Dec 25 2026 — same ask for other globe
+// services). Sky rotation is the negative fraction of globe rotation:
+// the globe's front face and the sky behind it move the same screen
+// direction, sky slower, like looking past a ball at distant stars.
+const sky=new THREE.Group();scene.add(sky);
+{const g=new THREE.BufferGeometry(),p=[];for(let i=0;i<1800;i++){const r=30+Math.random()*20,t=Math.random()*Math.PI*2,ph=Math.acos(2*Math.random()-1);p.push(r*Math.sin(ph)*Math.cos(t),r*Math.cos(ph),r*Math.sin(ph)*Math.sin(t))}g.setAttribute('position',new THREE.Float32BufferAttribute(p,3));sky.add(new THREE.Points(g,new THREE.PointsMaterial({color:0xffffff,size:.05})))}
 const loader=new THREE.TextureLoader();const textures={};
 /* world group lets the fully-zoomed-out globe sit centered *beneath* the
    header instead of behind it; the offset fades away as you zoom in. */
 const world=new THREE.Group();scene.add(world);
 const globe=new THREE.Mesh(new THREE.SphereGeometry(1,96,64),new THREE.MeshStandardMaterial({roughness:1}));world.add(globe);
 const atmo=new THREE.Mesh(new THREE.SphereGeometry(1.025,96,64),new THREE.MeshBasicMaterial({color:0xff7a45,transparent:true,opacity:.14,side:THREE.BackSide}));world.add(atmo);
-let planet='mars',spinning=true,targetRot=null,targetZoom=null,fitZ=3.2,maxZ=6,baseOffsetY=0,userZoomed=false;
+let planet='mars',spinning=true,targetRot=null,targetZoom=null,fitZ=3.2,maxZ=6,baseOffsetY=0,userZoomed=false,dive=null;
 const MINZ=1.08;
 function fitDistance(){
   const headerH=document.querySelector('#hud .switcher').getBoundingClientRect().bottom||62;
@@ -387,10 +391,10 @@ function updateLabels(){
   }
   for(let i=used;i<labelPool.length;i++)labelPool[i].style.display='none';
 }
-document.querySelector('#zoomIn').onclick=()=>{spinning=false;userZoomed=true;targetZoom=THREE.MathUtils.clamp(camera.position.z*.74,MINZ,maxZ)};
-document.querySelector('#zoomOut').onclick=()=>{spinning=false;userZoomed=true;targetZoom=THREE.MathUtils.clamp(camera.position.z*1.35,MINZ,maxZ)};
+document.querySelector('#zoomIn').onclick=()=>{cancelDive();spinning=false;userZoomed=true;targetZoom=THREE.MathUtils.clamp(camera.position.z*.74,MINZ,maxZ)};
+document.querySelector('#zoomOut').onclick=()=>{cancelDive();spinning=false;userZoomed=true;targetZoom=THREE.MathUtils.clamp(camera.position.z*1.35,MINZ,maxZ)};
 async function setPlanet(p,resetView=true){
-  planet=p;
+  cancelDive();planet=p;
   document.querySelector('#marsBtn').classList.toggle('active',p==='mars');
   document.querySelector('#earthBtn').classList.toggle('active',p==='earth');
   markerGroup.visible=p==='mars';landmarkGroup.visible=p==='earth';
@@ -416,22 +420,58 @@ document.querySelector('#marsBtn').onclick=()=>setPlanet('mars');
 document.querySelector('#earthBtn').onclick=()=>setPlanet('earth');
 document.querySelector('#infoClose').onclick=()=>document.querySelector('#info').style.display='none';
 let currentSite=null;
-function flyTo(s){
-  currentSite=s;
-  targetZoom=1.5;userZoomed=true;spinning=false;
+/* Tap a spot -> slow dive (Andrew, Dec 25 2026, Google-Street-View style):
+   the globe rotates to the point and zooms in over ~2.8s, blurring as it
+   gets close, while the 360 panorama preloads in the background. The dive
+   only lands (crossfade into Street View) once BOTH the zoom finishes
+   and the panorama is loaded — no select-then-awkwardly-wait. Points of
+   interest without a panorama dive in blurred mid-way, then sharpen at
+   the final zoom. Any drag/pinch/wheel/planet tap cancels the dive. */
+function flyTo(s,land=true){
+  currentSite=s;spinning=false;userZoomed=true;targetRot=null;targetZoom=null;
   const v=latLon(s.lat,s.lon,1);
-  targetRot={x:Math.asin(THREE.MathUtils.clamp(v.y,-1,1)),y:Math.atan2(-v.x,v.z)}; // Ry(y) sends v to +z only with -v.x; +v.x mirrors lon (Olympus->Viking)
+  const toRot={x:Math.asin(THREE.MathUtils.clamp(v.y,-1,1)),y:Math.atan2(-v.x,v.z)}; // Ry(y) sends v to +z only with -v.x; +v.x mirrors lon (Olympus->Viking)
+  let dy=toRot.y-globe.rotation.y;dy=Math.atan2(Math.sin(dy),Math.cos(dy));
+  const wantsPano=land&&!!s.pano;
+  dive={site:s,start:performance.now(),dur:wantsPano?2800:2200,
+    fromZ:camera.position.z,toZ:wantsPano?1.12:1.38,
+    fromX:globe.rotation.x,toX:toRot.x,fromY:globe.rotation.y,dy,
+    pano:wantsPano,ready:!wantsPano,failed:false};
+  if(wantsPano)loadPanoTexture(s).then(()=>{if(dive&&dive.site===s)dive.ready=true},
+    ()=>{if(dive&&dive.site===s){dive.failed=true;dive.ready=true}});
   const info=document.querySelector('#info');info.style.display='block';
   document.querySelector('#infoTitle').textContent=s.name+' — '+s.year;
-  document.querySelector('#infoBody').textContent=s.body+' ('+s.lat.toFixed(2)+'°, '+s.lon.toFixed(2)+'°E)'+(s.pano?' Tap Land here to stand on the surface in 360°.':'');
+  document.querySelector('#infoBody').textContent=s.body+' ('+s.lat.toFixed(2)+'°, '+s.lon.toFixed(2)+'°E)'+(s.pano?' Landing in 360° Street View…':'');
   document.querySelector('#landBtn').style.display=s.pano?'block':'none';
   const il=document.querySelector('#infoLink');il.href=s.url;il.textContent=s.pano?'NASA / mission page ↗':'More about this place ↗';
+}
+function cancelDive(){if(dive){dive=null;canvas.style.filter=''}}
+function updateDive(){
+  if(!dive)return;
+  const t=Math.min(1,(performance.now()-dive.start)/dive.dur);
+  // ease-in dive: slow start, accelerating close-up like Google Earth
+  const e=t<.5?2*t*t:1-Math.pow(-2*t+2,2)/2;
+  globe.rotation.x=dive.fromX+(dive.toX-dive.fromX)*e;
+  globe.rotation.y=dive.fromY+dive.dy*e;
+  // zoom in log space so the close-up section lingers instead of rushing
+  camera.position.z=Math.exp(Math.log(dive.fromZ)+
+    (Math.log(dive.toZ)-Math.log(dive.fromZ))*e);
+  const blur=dive.pano?Math.pow(t,2.2)*9:Math.sin(Math.PI*t)*5;
+  canvas.style.filter=blur>.15?'blur('+blur.toFixed(1)+'px)':'';
+  if(t>=1){
+    if(dive.pano&&!dive.ready)return; // hold blurred close-up till loaded
+    const s=dive.site,land=dive.pano&&!dive.failed;
+    dive=null;canvas.style.filter='';
+    if(land)openPano(s);
+    else if(s.pano)document.querySelector('#infoBody').textContent=
+      s.body+' Panorama failed to load — tap Land here to retry.';
+  }
 }
 /* Orbit drag + pinch. The moment a click/tap-drag (or pinch/wheel) starts,
    auto-spin stops for good until a planet button is tapped again. */
 const pointers=new Map();let dragMoved=0,downAt=0,downX=0,downY=0,pinchDist=0;
 canvas.addEventListener('pointerdown',e=>{
-  e.preventDefault();spinning=false;targetRot=null;
+  e.preventDefault();spinning=false;targetRot=null;cancelDive();
   pointers.set(e.pointerId,{x:e.clientX,y:e.clientY});
   dragMoved=0;downAt=Date.now();downX=e.clientX;downY=e.clientY;pinchDist=0;
   try{canvas.setPointerCapture(e.pointerId)}catch(_){}
@@ -450,7 +490,7 @@ canvas.addEventListener('pointermove',e=>{
   }
   if(pointers.size!==1)return;
   dragMoved+=Math.abs(e.clientX-prev.x)+Math.abs(e.clientY-prev.y);
-  const sens=.005*Math.max(.12,(camera.position.z-1)/2.2);
+  const sens=.0038*Math.max(.12,(camera.position.z-1)/2.2);
   globe.rotation.y+=(e.clientX-prev.x)*sens;
   globe.rotation.x=THREE.MathUtils.clamp(globe.rotation.x+(e.clientY-prev.y)*sens,-1.2,1.2);
 });
@@ -468,7 +508,7 @@ function endPointer(e){
 canvas.addEventListener('pointerup',endPointer);
 canvas.addEventListener('pointercancel',e=>{pointers.delete(e.pointerId);pinchDist=0});
 canvas.addEventListener('wheel',e=>{
-  e.preventDefault();spinning=false;userZoomed=true;targetZoom=null;
+  e.preventDefault();spinning=false;userZoomed=true;targetZoom=null;cancelDive();
   camera.position.z=THREE.MathUtils.clamp(camera.position.z+e.deltaY*.0016*(camera.position.z-.9),MINZ,maxZ);
 },{passive:false});
 canvas.addEventListener('contextmenu',e=>e.preventDefault());
@@ -484,31 +524,43 @@ const panoSphere=new THREE.Mesh(new THREE.SphereGeometry(10,64,40),
   new THREE.MeshBasicMaterial({side:THREE.BackSide}));
 panoScene.add(panoSphere);
 let panoOpen=false,panoYaw=0,panoPitch=0;
+const panoCache=new Map();
+function loadPanoTexture(s,onProgress){
+  if(!panoCache.has(s.pano))panoCache.set(s.pano,(async()=>{
+    const res=await fetch('./panos/'+s.pano+'.jpg');
+    if(!res.ok)throw new Error('pano '+res.status);
+    const total=+res.headers.get('content-length')||0;
+    const reader=res.body.getReader(),chunks=[];let got=0;
+    for(;;){const{done,value}=await reader.read();if(done)break;
+      chunks.push(value);got+=value.length;
+      if(total&&onProgress)onProgress(Math.round(got/total*100));}
+    const url=URL.createObjectURL(new Blob(chunks,{type:'image/jpeg'}));
+    const tex=await loader.loadAsync(url);URL.revokeObjectURL(url);
+    tex.colorSpace=THREE.SRGBColorSpace;
+    tex.anisotropy=panoRenderer.capabilities.getMaxAnisotropy();
+    return tex;
+  })().catch(e=>{panoCache.delete(s.pano);throw e}));
+  return panoCache.get(s.pano);
+}
 async function openPano(s){
-  panoOpen=true;panoYaw=0;panoPitch=0;panoCam.fov=75;panoCam.updateProjectionMatrix();
+  panoOpen=true;panoYaw=0;panoPitch=-.04;panoCam.fov=75;panoCam.updateProjectionMatrix();
   panoEl.style.display='block';
+  requestAnimationFrame(()=>panoEl.style.opacity='1');
   document.querySelector('#panoTitle').textContent='🧑‍🚀 '+s.name+' — surface Street View';
   const cap=document.querySelector('#panoCaption');
   cap.textContent='Loading panorama… 0%';
   panoRenderer.setSize(innerWidth,innerHeight);
   panoCam.aspect=innerWidth/innerHeight;panoCam.updateProjectionMatrix();
   try{
-    const res=await fetch('./panos/'+s.pano+'.jpg');
-    const total=+res.headers.get('content-length')||0;
-    const reader=res.body.getReader(),chunks=[];let got=0;
-    for(;;){const{done,value}=await reader.read();if(done)break;
-      chunks.push(value);got+=value.length;
-      if(total)cap.textContent='Loading panorama… '+Math.round(got/total*100)+'%';}
-    const url=URL.createObjectURL(new Blob(chunks,{type:'image/jpeg'}));
-    const tex=await loader.loadAsync(url);URL.revokeObjectURL(url);
-    tex.colorSpace=THREE.SRGBColorSpace;
-    if(panoSphere.material.map)panoSphere.material.map.dispose();
+    const tex=await loadPanoTexture(s,p=>cap.textContent='Loading panorama… '+p+'%');
+    if(panoSphere.material.map&&panoSphere.material.map!==tex)
+      panoSphere.material.map.dispose();
     panoSphere.material.map=tex;panoSphere.material.needsUpdate=true;
-    cap.textContent=s.panoCaption+' · Drag to look around.';
+    cap.textContent=s.panoCaption;
   }catch(e){cap.textContent='Panorama failed to load — check connection and tap Land here again.'}
 }
-function closePano(){panoOpen=false;panoEl.style.display='none'}
-document.querySelector('#landBtn').onclick=()=>{if(currentSite&&currentSite.pano)openPano(currentSite)};
+function closePano(){panoOpen=false;panoEl.style.opacity='0';panoEl.style.display='none'}
+document.querySelector('#landBtn').onclick=()=>{cancelDive();if(currentSite&&currentSite.pano)openPano(currentSite)};
 document.querySelector('#panoClose').onclick=closePano;
 addEventListener('keydown',e=>{if(e.key==='Escape')closePano()});
 const panoPointers=new Map();let panoPinch=0;
@@ -521,19 +573,24 @@ panoCanvas.addEventListener('pointermove',e=>{
   panoPointers.set(e.pointerId,{x:e.clientX,y:e.clientY});
   if(panoPointers.size===2){
     const[a,b]=[...panoPointers.values()],d=Math.hypot(a.x-b.x,a.y-b.y);
-    if(panoPinch>0){panoCam.fov=THREE.MathUtils.clamp(panoCam.fov-(d-panoPinch)*.12,35,90);
+    if(panoPinch>0&&d>0){panoCam.fov=THREE.MathUtils.clamp(panoCam.fov*panoPinch/d,35,90);
       panoCam.updateProjectionMatrix()}
     panoPinch=d;return;
   }
-  const sens=.16*panoCam.fov/75;
-  panoYaw-=(e.clientX-prev.x)*sens*Math.PI/180*2.2;
-  panoPitch=THREE.MathUtils.clamp(panoPitch+(e.clientY-prev.y)*sens*Math.PI/180*2.2,-1.35,1.35);
+  // 1:1 finger tracking (Andrew, Dec 25 2026: way too sensitive — the old
+  // rate spun ~137° per full-width swipe). Degrees-per-pixel now equals
+  // the visible field of view divided by the screen size, so the surface
+  // under your finger stays under your finger at any zoom.
+  const vfov=panoCam.fov*Math.PI/180;
+  const hfov=2*Math.atan(Math.tan(vfov/2)*panoCam.aspect);
+  panoYaw-=(e.clientX-prev.x)*hfov/innerWidth;
+  panoPitch=THREE.MathUtils.clamp(panoPitch+(e.clientY-prev.y)*vfov/innerHeight,-1.35,1.35);
 });
 const panoEnd=e=>{panoPointers.delete(e.pointerId);panoPinch=0};
 panoCanvas.addEventListener('pointerup',panoEnd);
 panoCanvas.addEventListener('pointercancel',panoEnd);
 panoCanvas.addEventListener('wheel',e=>{e.preventDefault();
-  panoCam.fov=THREE.MathUtils.clamp(panoCam.fov+e.deltaY*.04,35,90);
+  panoCam.fov=THREE.MathUtils.clamp(panoCam.fov+e.deltaY*.025,35,90);
   panoCam.updateProjectionMatrix()},{passive:false});
 function resize(){
   renderer.setSize(innerWidth,innerHeight);
@@ -564,6 +621,8 @@ function tick(){
   const ms=THREE.MathUtils.clamp((camera.position.z-.95)/2.4,.30,1);
   for(const g of markerGroup.children)g.scale.setScalar(ms);
   for(const g of landmarkGroup.children)g.scale.setScalar(ms);
+  updateDive();
+  sky.rotation.y=-globe.rotation.y*.35;sky.rotation.x=-globe.rotation.x*.35;
   applyWorldOffset();
   updatePatchFade();
   updateEarthLayers();
@@ -583,7 +642,7 @@ setPlanet('mars',false).then(()=>{
   if(q.get('zoom')){userZoomed=true;spinning=false;
     camera.position.z=THREE.MathUtils.clamp(parseFloat(q.get('zoom'))||fitZ,MINZ,maxZ);targetZoom=null}
   const site=sites.find(s=>s.name.toLowerCase()===(q.get('site')||'').toLowerCase());
-  if(site&&planet==='mars'){flyTo(site);if(q.get('zoom'))targetZoom=camera.position.z}
+  if(site&&planet==='mars'){flyTo(site,false);if(q.get('zoom')){cancelDive();camera.position.z=parseFloat(q.get('zoom'))}}
   patchKey='';buildPatch(true);
   if(site&&site.pano&&q.get('pano')==='1')openPano(site);
 });

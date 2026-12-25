@@ -129,6 +129,41 @@ for token in ("Mount Everest", "Niagara Falls", "Eiffel Tower",
               "landmarkHits", "cls:'landmark'"):
     check(f"landmark token {token}", token in html)
 
+
+# v1.4.0 (Dec 25 2026): street-view sensitivity, sky pan, hints, dive, panos
+check("no drag/zoom hints in 360", "panoHint" not in html
+      and "Drag to look around" not in html
+      and "pinch to zoom" not in html)
+check("pano bar below Awake row", "top:calc(env(safe-area-inset-top,0px) + 72px)" in html)
+check("street view 1:1 finger tracking", "hfov/innerWidth" in html
+      and "vfov/innerHeight" in html and "sens=.16" not in html)
+check("sky pans with planet (parallax)", "sky.rotation.y=-globe.rotation.y*.35" in html
+      and "sky.add(new THREE.Points" in html)
+check("slow blurred dive to point", "function updateDive" in html
+      and "dur:wantsPano?2800:2200" in html and "blur(" in html)
+check("pano preloads during dive, lands when ready",
+      "loadPanoTexture(s).then" in html and "dive.pano&&!dive.ready" in html)
+check("dive cancels on drag", "cancelDive()" in html)
+# regenerated skyboxes are 8192 wide where big NASA sources exist
+import struct
+def jpeg_size(path):
+    with open(path, "rb") as fh:
+        data = fh.read()
+    i = 2
+    while i < len(data) - 9:
+        if data[i] != 0xFF:
+            i += 1; continue
+        marker = data[i + 1]
+        if marker in (0xC0, 0xC1, 0xC2):
+            h, w = struct.unpack(">HH", data[i + 5:i + 9])
+            return w, h
+        seg = struct.unpack(">H", data[i + 2:i + 4])[0]
+        i += 2 + seg
+    return None
+for name in ("perseverance", "insight", "spirit", "viking1"):
+    check(f"pano {name} 8192 wide",
+          jpeg_size(os.path.join(ROOT, "public", "panos", name + ".jpg")) == (8192, 4096))
+
 # Version trackers agree
 version = open(os.path.join(ROOT, "VERSION")).read().strip()
 tracker = json.load(open(os.path.join(ROOT, "public", "version.json")))

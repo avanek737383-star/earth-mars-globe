@@ -64,7 +64,7 @@ check("big marker dot", "SphereGeometry(.040" in html)
 # Earth detail tiers fade by zoom (states, cities); country borders + major
 # country names are persistent at every zoom incl. fully zoomed out
 # (Andrew, Dec 20 2026 — zooming out faded them to a bare texture).
-for token in ("./data/'+n+'.geojson", "get('countries')", "get('states')", "get('cities')",
+for token in ("./data/'+n+'.geojson", "['countries','states','cities']",
               "fade(z,2.55,2.05)", "fade(z,1.9,1.55)"):
     check(f"earth tier token {token}", token in html)
 check("country borders persistent (no zoom fade)",
@@ -99,7 +99,7 @@ for token in ("startPatchFade", "pixelTexture", "THREE.NearestFilter",
 # Consistent bright-orange Mars (Dec 20 2026): tile patches graded onto the
 # bright-orange ramp so Viking brown-grey / CTX grey match the base texture
 for token in ("gradeMarsCanvas(cnv)", "function gradeMarsCanvas",
-              "ctx2.fillStyle='#c05a28'"):
+              "'#c05a28'"):
     check(f"orange grade token {token}", token in html)
 
 # Mars Street View: land at 6 sites inside real NASA 360 panoramas,
@@ -175,7 +175,7 @@ for name in ("perseverance", "insight", "spirit", "viking1"):
 # one finger pans and never zooms (stale/palm second touches fake a pinch)
 check("tap stays top-down (flyTo default land=false)",
       "function flyTo(s,land=false)" in html
-      and "if(hit)flyTo(hit.object.userData.site);" in html
+      and "flyTo(hit.object.userData.site)" in html
       and "Landing in 360" not in html)
 check("360 switch is explicit button dive",
       "Switch to 360" in html
@@ -206,6 +206,37 @@ for token in ("function flyHome", "document.querySelector('#infoClose').onclick=
 check("info close no longer only hides card",
       "#infoClose').onclick=()=>document.querySelector('#info').style.display='none'" not in html)
 check("escape closes info via flyHome", "else if(document.querySelector('#info').style.display==='block')flyHome()" in html)
+
+# v1.4.4 (Dec 27 2026): Earth zoom + loading % + Niagara fixes.
+# Planet switch shows truthful byte-counted loading and swaps only when
+# assets are in hand (no abrupt half-loaded cut); % capped at 99 until
+# applied, 100 only when ready.
+for token in ('id="loading"', 'id="loadBar"', 'id="loadPct"',
+              "fetchWithProgress", "method:'HEAD'", "Math.min(99,Math.floor(done/total*100))",
+              "showLoading(name+' ready',100)", "switchSeq",
+              "buildEarthData(features)"):
+    check(f"loading overlay token {token}", token in html)
+check("old planet stays until swap (deferred planet assignment)",
+      html.index("fetchWithProgress(j.url") < html.index("cancelDive();planet=p"))
+# Earth POI sharpening: GIBS Blue Marble tile patch like Mars Trek tiles,
+# dive holds soft until Earth tiles are in too.
+for token in ("gibs.earthdata.nasa.gov", "BlueMarble_NextGeneration",
+              "drawLayer('gibs',level)", "warm('gibs',level)",
+              "patchTileSpan", "NASA GIBS Blue Marble"):
+    check(f"earth tile patch token {token}", token in html)
+check("finalTilesReady covers Earth (no mars-only guard)",
+      "if(planet!=='mars'||z>2.45)return true" not in html
+      and "function finalTilesReady" in html)
+check("buildPatch covers both planets",
+      "if(planet!=='mars'){if(patch)patch.visible=false" not in html
+      and "forPlanet==='earth'" in html)
+# Marker dots shrink with camera height, no huge dot at POI zoom.
+check("marker scale height-aware", "(camera.position.z-1)/2.2,.035,1" in html
+      and "(camera.position.z-.95)/2.4,.30,1" not in html)
+# Pinch: real fingers are not palms; double-tap zoom on empty globe.
+check("palm threshold relaxed for pinch fingers", "(e.width||0)>90" in html
+      and "(e.width||0)>48" not in html)
+check("double-tap zoom", "lastTap" in html and "camera.position.z*.5" in html)
 
 # Version trackers agree
 version = open(os.path.join(ROOT, "VERSION")).read().strip()

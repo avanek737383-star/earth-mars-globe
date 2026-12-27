@@ -37,6 +37,12 @@ button.active{background:var(--accent);color:white;border-color:var(--accent)}bu
 #panoBar{position:absolute;top:calc(env(safe-area-inset-top,0px) + 72px);left:12px;right:12px;background:var(--panel);border:1px solid var(--border);border-radius:14px;padding:10px 14px;backdrop-filter:blur(10px)}
 #panoBar b{display:block;font-size:16px}#panoBar span{color:var(--muted);font-size:12px;line-height:1.4}
 #panoClose{position:absolute;top:calc(env(safe-area-inset-top,0px) + 10px);right:12px;width:52px;height:52px;padding:0;border-radius:50%;background:var(--panel);font-size:20px;backdrop-filter:blur(10px)}
+#loading{position:fixed;inset:0;z-index:6;display:none;align-items:center;justify-content:center;background:rgba(5,8,16,.45);backdrop-filter:blur(3px);transition:opacity .3s}
+#loading .card{background:var(--panel);border:1px solid var(--border);border-radius:16px;padding:20px;width:min(320px,calc(100vw - 48px));text-align:center;backdrop-filter:blur(10px)}
+#loadPct{font-size:34px;font-weight:750;line-height:1.1}
+#loadBarWrap{height:10px;border-radius:999px;background:rgba(127,140,170,.35);overflow:hidden;margin:12px 0 10px}
+#loadBar{height:100%;width:0%;background:var(--accent);border-radius:999px;transition:width .15s}
+#loadMsg{color:var(--muted);font-size:14px}
 #attrib{right:12px;bottom:12px;font-size:11px;color:var(--muted);text-align:right;text-shadow:0 1px 2px rgba(0,0,0,.5)}
 @media(max-width:700px){#attrib{display:none}#info{bottom:calc(env(safe-area-inset-bottom,0px) + 16px)}button{padding:8px 13px}
 #hud .switcher{gap:2px;padding:3px;max-width:calc(100vw - 242px)}
@@ -49,7 +55,8 @@ button.active{background:var(--accent);color:white;border-color:var(--accent)}bu
 <div class="switcher"><button id="marsBtn" class="active"><span class="planetIcon">🔴 </span>Mars</button><button id="earthBtn"><span class="planetIcon">🌍 </span>Earth</button></div>
 <div class="right"><button id="zoomIn" aria-label="Zoom in">+</button><button id="zoomOut" aria-label="Zoom out">−</button></div>
 </header>
-<div id="attrib">Mars tiles: NASA/JPL/USGS Mars Trek · panoramas: NASA/JPL-Caltech<br>Earth outlines: Natural Earth (public domain)</div>
+<div id="attrib">Mars tiles: NASA/JPL/USGS Mars Trek · panoramas: NASA/JPL-Caltech<br>Earth imagery: NASA GIBS Blue Marble · outlines: Natural Earth (public domain)</div>
+<div id="loading" role="status" aria-live="polite"><div class="card"><div id="loadPct">0%</div><div id="loadBarWrap"><div id="loadBar"></div></div><div id="loadMsg">Loading…</div></div></div>
 <aside class="panel" id="info"><button id="infoClose" aria-label="Close">✕</button><h2 id="infoTitle"></h2><button id="landBtn">🧑‍🚀 Switch to 360° Street View</button><p id="infoBody"></p><p><a id="infoLink" target="_blank" rel="noopener">NASA / mission page ↗</a></p></aside>
 <div id="pano"><canvas id="panoCanvas" aria-label="360 degree surface panorama"></canvas>
 <div id="panoBar"><b id="panoTitle"></b><span id="panoCaption"></span></div>
@@ -169,33 +176,48 @@ let lon=Math.atan2(v.z,-v.x)*180/Math.PI-180;lon=((lon+540)%360)-180;return{lat,
 function desiredLevel(spanLon){return THREE.MathUtils.clamp(Math.round(Math.log2(180/(spanLon/8))),3,11)}
 function patchSpan(z,lat){
   const horizon=2*Math.acos(Math.min(1,1/z))*180/Math.PI;
+  if(planet==='earth'){
+    // NASA GIBS Blue Marble (EPSG:4326, 512px tiles, CORS-open): level L
+    // tiles span 180/2^(L-1) degrees, max L7 (~500 m). The 2K base texture
+    // alone stayed blurry at POI zoom (Andrew, Dec 27 2026, Niagara Falls),
+    // so Earth gets the same tile-patch sharpening Mars has. Tighter span
+    // than Mars so the level steps up sooner.
+    const spanLat=THREE.MathUtils.clamp(horizon*.55,3,64);
+    const spanLon=THREE.MathUtils.clamp(spanLat/Math.max(.35,Math.cos(lat*Math.PI/180)),4,140);
+    const level=THREE.MathUtils.clamp(Math.round(Math.log2(180/(spanLon/6)))+1,3,7);
+    return{spanLat,spanLon,level};
+  }
   const spanLat=THREE.MathUtils.clamp(horizon*1.25,4,120);
   const spanLon=THREE.MathUtils.clamp(spanLat/Math.max(.35,Math.cos(lat*Math.PI/180)),6,220);
   return{spanLat,spanLon,level:desiredLevel(spanLon)};
 }
+const GIBS='https://gibs.earthdata.nasa.gov/wmts/epsg4326/best/BlueMarble_NextGeneration/default/2004-08-01/500m/';
+const patchTileSpan=level=>planet==='earth'?180/Math.pow(2,level-1):180/Math.pow(2,level);
 /* Destination tile prefetch (Andrew, Dec 27 2026): the POI dive used to
    land and sharpen before the closer terrain tiles had even been
    requested. Warm the tile cache for the exact patch the arrival zoom
    will need, so the download happens during the flight, not after it. */
 async function prefetchPatchTiles(lat,lon,z){
-  if(planet!=='mars'||z>2.45)return;
+  if(z>2.45)return;
   lon=((lon+540)%360)-180;
   const{spanLat,spanLon,level}=patchSpan(z,lat);
-  const tileSpan=180/Math.pow(2,level),cols=Math.ceil(spanLon/tileSpan)+1,rows=Math.ceil(spanLat/tileSpan)+1;
+  const tileSpan=patchTileSpan(level),cols=Math.ceil(spanLon/tileSpan)+1,rows=Math.ceil(spanLat/tileSpan)+1;
   const x0=Math.floor((lon-spanLon/2+180)/tileSpan),y0=Math.floor((90-(lat+spanLat/2))/tileSpan);
   const lonWest=x0*tileSpan-180,latNorth=90-y0*tileSpan;
-  const warm=(layer,lvl)=>{const ts=180/Math.pow(2,lvl),mx=Math.pow(2,lvl+1),my=Math.pow(2,lvl);
+  const warm=(layer,lvl)=>{const ts=layer==='gibs'?180/Math.pow(2,lvl-1):180/Math.pow(2,lvl),mx=Math.round(360/ts),my=Math.round(180/ts);
     const cx0=Math.floor((lonWest+180)/ts),cy0=Math.floor((90-latNorth)/ts);
     const cc=Math.ceil(cols*tileSpan/ts)+1,rr=Math.ceil(rows*tileSpan/ts)+1;
     for(let j=0;j<rr;j++)for(let i=0;i<cc;i++){const ty=cy0+j;if(ty<0||ty>=my)continue;
       const tx=((cx0+i)%mx+mx)%mx;
-      tileImage((layer==='ctx'&&ctxTemplate)?ctxTemplate.replace('{TileMatrix}',lvl).replace('{TileRow}',ty).replace('{TileCol}',tx)
+      tileImage(layer==='gibs'?GIBS+lvl+'/'+ty+'/'+tx+'.jpeg'
+        :(layer==='ctx'&&ctxTemplate)?ctxTemplate.replace('{TileMatrix}',lvl).replace('{TileRow}',ty).replace('{TileCol}',tx)
         :TREK+LAYERS[layer].path+'/1.0.0/default/default028mm/'+lvl+'/'+ty+'/'+tx+'.'+LAYERS[layer].ext)}};
-  if(level<=7)warm('viking',level);
+  if(planet==='earth')warm('gibs',level);
+  else if(level<=7)warm('viking',level);
   else{warm('viking',7);await ensureCtxTemplate();warm('ctx',level)}
 }
 function finalTilesReady(site,z){
-  if(planet!=='mars'||z>2.45)return true;
+  if(z>2.45)return true;
   return !!patch&&patchLevel>=patchSpan(z,site.lat).level&&!patchBusy&&!patchFade;
 }
 
@@ -212,7 +234,7 @@ function finishPatchFade(){
   if(!patchFade)return;
   const f=patchFade;patchFade=null;
   disposePatchMesh(f.pixel);
-  if(f.sharp){disposePatchMesh(f.from);patch=f.sharp;patch.material.opacity=1;patch.visible=planet==='mars'}
+  if(f.sharp){disposePatchMesh(f.from);patch=f.sharp;patch.material.opacity=1;patch.visible=true}
   else{disposePatchMesh(f.from);if(patch===f.from)patch=null;patchLevel=null}
 }
 function pixelTexture(cnv){
@@ -251,31 +273,32 @@ function updatePatchFade(){
   else{const k=ease((t-.45)/.55);f.pixel.material.opacity=1-k;f.sharp.material.opacity=k}
 }
 async function buildPatch(force=false){
-if(planet!=='mars'){if(patch)patch.visible=false;patchKey='';return}
 if(camera.position.z>2.45){if(patch&&!patchFade)fadePatchOut();patchKey='';return}
+const forPlanet=planet;
 const{lat,lon}=centerLatLon();
 const{spanLat,spanLon,level}=patchSpan(camera.position.z,lat);
-const key=[level,Math.round(lat/(spanLat/3)),Math.round(lon/(spanLon/3))].join('/');
+const key=[forPlanet,level,Math.round(lat/(spanLat/3)),Math.round(lon/(spanLon/3))].join('/');
 if(!force&&(key===patchKey||patchBusy))return;
 patchBusy=true;patchKey=key;
-const tileSpan=180/Math.pow(2,level),cols=Math.ceil(spanLon/tileSpan)+1,rows=Math.ceil(spanLat/tileSpan)+1;
+const tileSpan=patchTileSpan(level),cols=Math.ceil(spanLon/tileSpan)+1,rows=Math.ceil(spanLat/tileSpan)+1;
 const x0=Math.floor((lon-spanLon/2+180)/tileSpan),y0=Math.floor((90-(lat+spanLat/2))/tileSpan);
-const px=256,cnv=document.createElement('canvas');cnv.width=cols*px;cnv.height=rows*px;
-const ctx2=cnv.getContext('2d');ctx2.fillStyle='#c05a28';ctx2.fillRect(0,0,cnv.width,cnv.height);
+const px=forPlanet==='earth'?384:256,cnv=document.createElement('canvas');cnv.width=cols*px;cnv.height=rows*px;
+const ctx2=cnv.getContext('2d');ctx2.fillStyle=forPlanet==='earth'?'#16324f':'#c05a28';ctx2.fillRect(0,0,cnv.width,cnv.height);
 const lonWest=x0*tileSpan-180,latNorth=90-y0*tileSpan;
 const jobs=[];
-const drawLayer=(layer,lvl)=>{const ts=180/Math.pow(2,lvl),mx=Math.pow(2,lvl+1),my=Math.pow(2,lvl);
+const drawLayer=(layer,lvl)=>{const ts=layer==='gibs'?180/Math.pow(2,lvl-1):180/Math.pow(2,lvl),mx=Math.round(360/ts),my=Math.round(180/ts);
 const cx0=Math.floor((lonWest+180)/ts),cy0=Math.floor((90-latNorth)/ts);
 const cc=Math.ceil(cols*tileSpan/ts)+1,rr=Math.ceil(rows*tileSpan/ts)+1;
 for(let j=0;j<rr;j++)for(let i=0;i<cc;i++){const ty=cy0+j;if(ty<0||ty>=my)continue;const tx=((cx0+i)%mx+mx)%mx;
-const url=(layer==='ctx'&&ctxTemplate)?ctxTemplate.replace('{TileMatrix}',lvl).replace('{TileRow}',ty).replace('{TileCol}',tx):TREK+LAYERS[layer].path+'/1.0.0/default/default028mm/'+lvl+'/'+ty+'/'+tx+'.'+LAYERS[layer].ext;
+const url=layer==='gibs'?GIBS+lvl+'/'+ty+'/'+tx+'.jpeg':(layer==='ctx'&&ctxTemplate)?ctxTemplate.replace('{TileMatrix}',lvl).replace('{TileRow}',ty).replace('{TileCol}',tx):TREK+LAYERS[layer].path+'/1.0.0/default/default028mm/'+lvl+'/'+ty+'/'+tx+'.'+LAYERS[layer].ext;
 const dx=((cx0+i)*ts-180-lonWest)/tileSpan*px,dy=(latNorth-(90-ty*ts))/tileSpan*px;
 jobs.push(tileImage(url).then(im=>{if(im)ctx2.drawImage(im,dx,dy,ts/tileSpan*px,ts/tileSpan*px)}))}};
-if(level<=7)drawLayer('viking',level);
+if(forPlanet==='earth')drawLayer('gibs',level);
+else if(level<=7)drawLayer('viking',level);
 else{drawLayer('viking',7);await Promise.all(jobs.splice(0));await ensureCtxTemplate();drawLayer('ctx',level)}
 await Promise.all(jobs);
-gradeMarsCanvas(cnv);
-if(key!==patchKey){patchBusy=false;return}
+if(forPlanet==='mars')gradeMarsCanvas(cnv);
+if(key!==patchKey||planet!==forPlanet){patchBusy=false;return}
 const tex=new THREE.CanvasTexture(cnv);tex.colorSpace=THREE.SRGBColorSpace;tex.anisotropy=renderer.capabilities.getMaxAnisotropy();
 const geo=new THREE.SphereGeometry(1.003,64,40,(lonWest+180)*Math.PI/180,cols*tileSpan*Math.PI/180,(90-latNorth)*Math.PI/180,rows*tileSpan*Math.PI/180);
 patchBusy=false;
@@ -291,7 +314,6 @@ else{finishPatchFade();patch.geometry.dispose();patch.material.map.dispose();pat
    Tiers are camera distance z (smaller = closer). */
 const earthGroup=new THREE.Group();earthGroup.visible=false;globe.add(earthGroup);
 const earthData={countries:null,states:null,cities:null};
-let earthLoading=null;
 function ringSegments(ring,out,r=1.006){
   for(let i=0;i<ring.length-1;i++){
     let[lon1,lat1]=ring[i],[lon2,lat2]=ring[i+1];
@@ -316,12 +338,10 @@ function outlineLines(features,color,r=1.006,renderOrder=3){
   const lines=new THREE.LineSegments(g,m);lines.renderOrder=renderOrder;earthGroup.add(lines);
   return lines;
 }
-async function loadEarthData(){
+function buildEarthData(features){
   if(earthData.countries)return;
-  if(earthLoading)return earthLoading;
-  earthLoading=(async()=>{
-    const get=async n=>(await(await fetch('./data/'+n+'.geojson')).json()).features;
-    const[countries,states,cities]=await Promise.all([get('countries'),get('states'),get('cities')]);
+  {
+    const{countries,states,cities}=features;
     earthData.countries=countries;earthData.states=states;earthData.cities=cities;
     // dark underlay first so the white border reads on ice/desert too
     earthData.countryShadow=outlineLines(countries,0x0a1626,1.005,2);
@@ -335,8 +355,7 @@ async function loadEarthData(){
     cx.beginPath();cx.arc(32,32,24,0,Math.PI*2);cx.fill();cx.stroke();
     const m=new THREE.PointsMaterial({size:6,sizeAttenuation:false,map:new THREE.CanvasTexture(cnv),transparent:true,opacity:0,depthWrite:false});
     earthData.cityPoints=new THREE.Points(g,m);earthData.cityPoints.renderOrder=4;earthGroup.add(earthData.cityPoints);
-  })();
-  return earthLoading;
+  }
 }
 const fade=(z,hi,lo)=>{const t=THREE.MathUtils.clamp((hi-z)/(hi-lo),0,1);return t*t*(3-2*t)};
 function updateEarthLayers(){
@@ -421,32 +440,99 @@ function updateLabels(){
 }
 document.querySelector('#zoomIn').onclick=()=>{cancelDive();spinning=false;userZoomed=true;targetZoom=THREE.MathUtils.clamp(camera.position.z*.74,MINZ,maxZ)};
 document.querySelector('#zoomOut').onclick=()=>{cancelDive();spinning=false;userZoomed=true;targetZoom=THREE.MathUtils.clamp(camera.position.z*1.35,MINZ,maxZ)};
+/* Planet switch loading (Andrew, Dec 27 2026): switching used to cut
+   abruptly — planet state flipped instantly while the texture/outlines
+   streamed in behind it, so you got Mars terrain with Earth labels (or
+   a bare globe) with no idea anything was loading. Now the old planet
+   stays fully on screen under a truthful byte-counted percentage
+   (HEAD sizes first so the % never runs backwards, capped at 99 until
+   the swap is actually applied, 100 only when ready), then everything
+   swaps at once. Cached planets switch instantly with no overlay. */
+const loadEl=document.querySelector('#loading'),loadBar=document.querySelector('#loadBar'),
+  loadPct=document.querySelector('#loadPct'),loadMsg=document.querySelector('#loadMsg');
+let switchSeq=0;
+function showLoading(msg,pct){
+  loadEl.style.display='flex';loadEl.style.opacity='1';
+  loadMsg.textContent=msg;loadPct.textContent=pct+'%';loadBar.style.width=pct+'%';
+}
+function hideLoading(){
+  loadEl.style.opacity='0';
+  setTimeout(()=>{if(loadEl.style.opacity==='0')loadEl.style.display='none'},320);
+}
+async function fetchWithProgress(url,onBytes){
+  const res=await fetch(url);
+  if(!res.ok)throw new Error(url+' '+res.status);
+  const reader=res.body.getReader(),chunks=[];let got=0;
+  for(;;){const{done,value}=await reader.read();if(done)break;
+    chunks.push(value);got+=value.length;onBytes(got)}
+  return new Blob(chunks);
+}
+let currentSite=null;
 async function setPlanet(p,resetView=true){
-  cancelDive();planet=p;
+  const seq=++switchSeq,name=p==='mars'?'Mars':'Earth';
+  const jobs=[];
+  if(!textures[p])jobs.push({url:'./textures/'+p+'.jpg',kind:'texture'});
+  if(p==='earth'&&!earthData.countries)
+    for(const n of['countries','states','cities'])jobs.push({url:'./data/'+n+'.geojson',kind:n});
+  let tex=null,features=null;
+  if(jobs.length){
+    showLoading('Loading '+name+'…',0);
+    try{
+      const sizes=await Promise.all(jobs.map(async j=>{
+        try{const r=await fetch(j.url,{method:'HEAD'});
+          return +r.headers.get('content-length')||0}catch(e){return 0}}));
+      const total=sizes.reduce((a,b)=>a+b,0),got=jobs.map(()=>0);
+      const report=()=>{if(seq!==switchSeq)return;
+        const done=got.reduce((a,b)=>a+b,0);
+        const pct=total?Math.min(99,Math.floor(done/total*100))
+          :Math.min(99,Math.floor(got.filter((g,i)=>g>0).length/jobs.length*100));
+        showLoading('Loading '+name+'…',pct)};
+      const blobs=await Promise.all(jobs.map((j,i)=>
+        fetchWithProgress(j.url,n=>{got[i]=n;report()})));
+      if(seq!==switchSeq)return;
+      showLoading('Preparing '+name+'…',99);
+      await new Promise(r=>requestAnimationFrame(()=>setTimeout(r,30)));
+      for(let i=0;i<jobs.length;i++){
+        if(jobs[i].kind==='texture'){
+          const url=URL.createObjectURL(blobs[i]);
+          tex=await loader.loadAsync(url);URL.revokeObjectURL(url);
+        }else{(features??={})[jobs[i].kind]=JSON.parse(await blobs[i].text()).features}
+      }
+      if(features)buildEarthData(features);
+    }catch(e){
+      console.warn(name+' load failed',e);
+      if(seq===switchSeq){showLoading('Could not load '+name+' — check connection',0);
+        setTimeout(()=>{if(seq===switchSeq)hideLoading()},2600)}
+      return;
+    }
+    if(seq!==switchSeq)return;
+  }
+  // Everything is in hand: swap planet, texture, markers and view at once.
+  cancelDive();planet=p;currentSite=null;
   document.querySelector('#marsBtn').classList.toggle('active',p==='mars');
   document.querySelector('#earthBtn').classList.toggle('active',p==='earth');
   markerGroup.visible=p==='mars';landmarkGroup.visible=p==='earth';
   finishPatchFade();
-  if(patch)patch.visible=p==='mars'&&camera.position.z<=2.45;
+  if(patch)patch.visible=false;
+  patchKey='';patchLevel=null;
   atmo.material.color.set(p==='mars'?0xff7a45:0x4da3ff);
   document.querySelector('#info').style.display='none';
   if(resetView){ // start zoomed out, whole globe visible beneath the header
     globe.rotation.set(.25,0,0);targetRot=null;userZoomed=false;
     targetZoom=fitDistance();spinning=true;
   }
-  if(!textures[p])textures[p]=await loader.loadAsync('./textures/'+p+'.jpg');
+  if(tex)textures[p]=tex;
   textures[p].colorSpace=THREE.SRGBColorSpace;
   globe.material.map=textures[p];globe.material.needsUpdate=true;
-  if(p==='earth'){
-    try{await loadEarthData()}catch(e){console.warn('Earth outline data failed to load',e)}
-    updateEarthLayers();
-  }else{
-    patchKey='';buildPatch(true);
+  if(p==='earth')updateEarthLayers();
+  buildPatch(true);
+  if(jobs.length){
+    showLoading(name+' ready',100);
+    setTimeout(()=>{if(seq===switchSeq)hideLoading()},350);
   }
 }
 document.querySelector('#marsBtn').onclick=()=>setPlanet('mars');
 document.querySelector('#earthBtn').onclick=()=>setPlanet('earth');
-let currentSite=null;
 /* Tap a spot -> stay top-down (Andrew, Dec 25 2026): the globe rotates
    to the point and zooms in over ~6s (Dec 27 2026: was 2.2s, landed
    before the close terrain tiles loaded), blurring mid-way then sharpening
@@ -544,7 +630,7 @@ const pointers=new Map();let dragMoved=0,downAt=0,downX=0,downY=0,pinchBase=null
 // is a palm/grip, not a pinch finger — ignoring it stops one-finger pans
 // from turning into zoom when the holding hand brushes the glass.
 const palmTouch=e=>e.pointerType==='touch'&&(e.clientX<14||e.clientX>innerWidth-14||
-  e.clientY>innerHeight-14||(e.width||0)>48||(e.height||0)>48);
+  e.clientY>innerHeight-14||(e.width||0)>90||(e.height||0)>90); // 90, not 48: a real pinch finger's contact patch can exceed 48 CSS px and was being rejected as a palm, killing pinch zoom (Andrew, Dec 27 2026)
 canvas.addEventListener('pointerdown',e=>{
   e.preventDefault();spinning=false;targetRot=null;cancelDive();
   // isPrimary means no other pointer is really down: anything still in
@@ -577,6 +663,7 @@ canvas.addEventListener('pointermove',e=>{
   globe.rotation.y+=(e.clientX-prev.x)*sens;
   globe.rotation.x=THREE.MathUtils.clamp(globe.rotation.x+(e.clientY-prev.y)*sens,-1.2,1.2);
 });
+let lastTap={t:0,x:0,y:0};
 function endPointer(e){
   const wasTap=pointers.size===1&&dragMoved<7&&Date.now()-downAt<450;
   pointers.delete(e.pointerId);pinchBase=null;
@@ -586,7 +673,13 @@ function endPointer(e){
       e.clientX/innerWidth*2-1,-(e.clientY/innerHeight)*2+1);
     ray.setFromCamera(mouse,camera);
     const hit=ray.intersectObjects(planet==='mars'?hitProxies:landmarkHits,false)[0];
-    if(hit)flyTo(hit.object.userData.site);
+    if(hit){lastTap={t:0,x:0,y:0};flyTo(hit.object.userData.site)}
+    else if(Date.now()-lastTap.t<350&&Math.hypot(e.clientX-lastTap.x,e.clientY-lastTap.y)<40){
+      // Double-tap empty globe: zoom in a step, or back out to full view
+      // when already close (Andrew, Dec 27 2026: Earth zoom felt dead).
+      lastTap={t:0,x:0,y:0};spinning=false;userZoomed=true;cancelDive();
+      targetZoom=camera.position.z>1.9?Math.max(MINZ,camera.position.z*.5):fitDistance();
+    }else lastTap={t:Date.now(),x:e.clientX,y:e.clientY};
   }
 }
 canvas.addEventListener('pointerup',endPointer);
@@ -711,8 +804,11 @@ function tick(){
     if(Math.abs(d)<.01&&Math.abs(targetRot.x-globe.rotation.x)<.01){
       targetRot=null}
   }
-  // landing dots: big when zoomed out, shrinking as terrain detail takes over
-  const ms=THREE.MathUtils.clamp((camera.position.z-.95)/2.4,.30,1);
+  // Landing dots scale with camera height above the surface so their
+  // on-screen size stays roughly constant instead of ballooning at POI
+  // zoom (Andrew, Dec 27 2026: Niagara dot stayed HUGE). The old floor
+  // of .30 left the dot ~8% of screen height at dive zoom.
+  const ms=THREE.MathUtils.clamp((camera.position.z-1)/2.2,.035,1);
   for(const g of markerGroup.children)g.scale.setScalar(ms);
   for(const g of landmarkGroup.children)g.scale.setScalar(ms);
   updateDive();

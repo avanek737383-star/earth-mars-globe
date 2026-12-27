@@ -195,6 +195,18 @@ check("pinch from fixed baseline with deadzone (globe+pano)",
 check("pano one-finger guard + pitch clamp off the poles",
       "if(panoPointers.size!==1)return" in html and "-1.13,1.13" in html)
 
+# v1.4.3 (Dec 27 2026): closing the POI info card flies back out to the
+# full globe (reverse dive to fit distance, spin resumes) instead of
+# only hiding the card and leaving the camera stuck zoomed in.
+for token in ("function flyHome", "document.querySelector('#infoClose').onclick=flyHome",
+              "home:true", "const toZ=fitDistance()",
+              "if(home){userZoomed=false;spinning=true}",
+              "!dive.home&&t>.8", "!dive.home&&!finalTilesReady"):
+    check(f"poi close fly-home token {token}", token in html)
+check("info close no longer only hides card",
+      "#infoClose').onclick=()=>document.querySelector('#info').style.display='none'" not in html)
+check("escape closes info via flyHome", "else if(document.querySelector('#info').style.display==='block')flyHome()" in html)
+
 # Version trackers agree
 version = open(os.path.join(ROOT, "VERSION")).read().strip()
 tracker = json.load(open(os.path.join(ROOT, "public", "version.json")))

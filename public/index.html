@@ -446,7 +446,6 @@ async function setPlanet(p,resetView=true){
 }
 document.querySelector('#marsBtn').onclick=()=>setPlanet('mars');
 document.querySelector('#earthBtn').onclick=()=>setPlanet('earth');
-document.querySelector('#infoClose').onclick=()=>document.querySelector('#info').style.display='none';
 let currentSite=null;
 /* Tap a spot -> stay top-down (Andrew, Dec 25 2026): the globe rotates
    to the point and zooms in over ~6s (Dec 27 2026: was 2.2s, landed
@@ -486,6 +485,25 @@ function flyTo(s,land=false){
   const il=document.querySelector('#infoLink');il.href=s.url;il.textContent=s.pano?'NASA / mission page ↗':'More about this place ↗';
 }
 function cancelDive(){if(dive){dive=null;canvas.style.filter=''}}
+/* Closing the info card flies back out to the full globe (Andrew,
+   Dec 27 2026): the X used to only hide the card, leaving the camera
+   stuck zoomed on the point. Reverse dive — same smootherstep/log-zoom
+   flight as flyTo, gentler blur — ending at fit distance in the start
+   orientation with auto-spin back on. Drag/pinch/wheel/zoom buttons
+   cancel it like any dive. */
+function flyHome(){
+  document.querySelector('#info').style.display='none';
+  currentSite=null;targetRot=null;targetZoom=null;
+  const toZ=fitDistance();
+  const zoomOctaves=Math.abs(Math.log2(camera.position.z/toZ));
+  dive={site:null,home:true,start:performance.now(),
+    dur:Math.round(THREE.MathUtils.clamp(1700+zoomOctaves*1100,2000,3800)),
+    fromZ:camera.position.z,toZ,
+    fromX:globe.rotation.x,toX:.25,fromY:globe.rotation.y,
+    dy:Math.atan2(Math.sin(-globe.rotation.y),Math.cos(-globe.rotation.y)),
+    pano:false,ready:true,failed:false};
+}
+document.querySelector('#infoClose').onclick=flyHome;
 function updateDive(){
   if(!dive)return;
   const t=Math.min(1,(performance.now()-dive.start)/dive.dur);
@@ -499,8 +517,8 @@ function updateDive(){
   // zoom in log space so the close-up section lingers instead of rushing
   camera.position.z=Math.exp(Math.log(dive.fromZ)+
     (Math.log(dive.toZ)-Math.log(dive.fromZ))*e);
-  let blur=dive.pano?Math.pow(t,2.2)*9:Math.sin(Math.PI*t)*4;
-  if(!dive.pano&&t>.8&&!finalTilesReady(dive.site,dive.toZ))
+  let blur=dive.pano?Math.pow(t,2.2)*9:Math.sin(Math.PI*t)*(dive.home?2:4);
+  if(!dive.pano&&!dive.home&&t>.8&&!finalTilesReady(dive.site,dive.toZ))
     blur=Math.max(blur,(t-.8)/.2*1.5); // stay soft while final tiles stream in
   canvas.style.filter=blur>.15?'blur('+blur.toFixed(1)+'px)':'';
   if(t>=1){
@@ -508,12 +526,13 @@ function updateDive(){
     // Tile-paced landing (Dec 27 2026): hold the soft close-up until the
     // destination tile level is built and faded in, capped so a dead tile
     // server can never hang the dive.
-    if(!dive.pano&&!finalTilesReady(dive.site,dive.toZ)&&
+    if(!dive.pano&&!dive.home&&!finalTilesReady(dive.site,dive.toZ)&&
        performance.now()-dive.start<dive.dur+7000){
       canvas.style.filter='blur(1.5px)';buildPatch();return}
-    const s=dive.site,land=dive.pano&&!dive.failed,divePanoFailed=dive.pano&&dive.failed;
+    const s=dive.site,home=dive.home,land=dive.pano&&!dive.failed,divePanoFailed=dive.pano&&dive.failed;
     dive=null;canvas.style.filter='';
-    if(land)openPano(s);
+    if(home){userZoomed=false;spinning=true} // full globe again, spin resumes
+    else if(land)openPano(s);
     else if(s.pano&&divePanoFailed)document.querySelector('#infoBody').textContent=
       s.body+' Panorama failed to load — tap Switch to 360° to retry.';
   }
@@ -629,7 +648,9 @@ async function openPano(s){
 function closePano(){panoOpen=false;panoEl.style.opacity='0';panoEl.style.display='none'}
 document.querySelector('#landBtn').onclick=()=>{if(currentSite&&currentSite.pano)flyTo(currentSite,true)};
 document.querySelector('#panoClose').onclick=closePano;
-addEventListener('keydown',e=>{if(e.key==='Escape')closePano()});
+addEventListener('keydown',e=>{if(e.key!=='Escape')return;
+  if(panoOpen)closePano();
+  else if(document.querySelector('#info').style.display==='block')flyHome()});
 const panoPointers=new Map();let panoPinchBase=null;
 panoCanvas.addEventListener('pointerdown',e=>{e.preventDefault();
   if(e.isPrimary)panoPointers.clear(); // stale pointers fake a pinch

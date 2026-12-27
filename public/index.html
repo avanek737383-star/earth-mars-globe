@@ -167,6 +167,37 @@ function centerLatLon(){const v=new THREE.Vector3(0,0,1).applyQuaternion(globe.q
 const lat=90-Math.acos(THREE.MathUtils.clamp(v.y,-1,1))*180/Math.PI;
 let lon=Math.atan2(v.z,-v.x)*180/Math.PI-180;lon=((lon+540)%360)-180;return{lat,lon}}
 function desiredLevel(spanLon){return THREE.MathUtils.clamp(Math.round(Math.log2(180/(spanLon/8))),3,11)}
+function patchSpan(z,lat){
+  const horizon=2*Math.acos(Math.min(1,1/z))*180/Math.PI;
+  const spanLat=THREE.MathUtils.clamp(horizon*1.25,4,120);
+  const spanLon=THREE.MathUtils.clamp(spanLat/Math.max(.35,Math.cos(lat*Math.PI/180)),6,220);
+  return{spanLat,spanLon,level:desiredLevel(spanLon)};
+}
+/* Destination tile prefetch (Andrew, Dec 27 2026): the POI dive used to
+   land and sharpen before the closer terrain tiles had even been
+   requested. Warm the tile cache for the exact patch the arrival zoom
+   will need, so the download happens during the flight, not after it. */
+async function prefetchPatchTiles(lat,lon,z){
+  if(planet!=='mars'||z>2.45)return;
+  lon=((lon+540)%360)-180;
+  const{spanLat,spanLon,level}=patchSpan(z,lat);
+  const tileSpan=180/Math.pow(2,level),cols=Math.ceil(spanLon/tileSpan)+1,rows=Math.ceil(spanLat/tileSpan)+1;
+  const x0=Math.floor((lon-spanLon/2+180)/tileSpan),y0=Math.floor((90-(lat+spanLat/2))/tileSpan);
+  const lonWest=x0*tileSpan-180,latNorth=90-y0*tileSpan;
+  const warm=(layer,lvl)=>{const ts=180/Math.pow(2,lvl),mx=Math.pow(2,lvl+1),my=Math.pow(2,lvl);
+    const cx0=Math.floor((lonWest+180)/ts),cy0=Math.floor((90-latNorth)/ts);
+    const cc=Math.ceil(cols*tileSpan/ts)+1,rr=Math.ceil(rows*tileSpan/ts)+1;
+    for(let j=0;j<rr;j++)for(let i=0;i<cc;i++){const ty=cy0+j;if(ty<0||ty>=my)continue;
+      const tx=((cx0+i)%mx+mx)%mx;
+      tileImage((layer==='ctx'&&ctxTemplate)?ctxTemplate.replace('{TileMatrix}',lvl).replace('{TileRow}',ty).replace('{TileCol}',tx)
+        :TREK+LAYERS[layer].path+'/1.0.0/default/default028mm/'+lvl+'/'+ty+'/'+tx+'.'+LAYERS[layer].ext)}};
+  if(level<=7)warm('viking',level);
+  else{warm('viking',7);await ensureCtxTemplate();warm('ctx',level)}
+}
+function finalTilesReady(site,z){
+  if(planet!=='mars'||z>2.45)return true;
+  return !!patch&&patchLevel>=patchSpan(z,site.lat).level&&!patchBusy&&!patchFade;
+}
 
 /* Zoom colour transitions (Andrew, Dec 20 2026): a new tile level changes
    the colouring (orange base -> Viking brown-grey -> CTX grey), so it must
@@ -223,10 +254,7 @@ async function buildPatch(force=false){
 if(planet!=='mars'){if(patch)patch.visible=false;patchKey='';return}
 if(camera.position.z>2.45){if(patch&&!patchFade)fadePatchOut();patchKey='';return}
 const{lat,lon}=centerLatLon();
-const horizon=2*Math.acos(Math.min(1,1/camera.position.z))*180/Math.PI;
-const spanLat=THREE.MathUtils.clamp(horizon*1.25,4,120);
-const spanLon=THREE.MathUtils.clamp(spanLat/Math.max(.35,Math.cos(lat*Math.PI/180)),6,220);
-const level=desiredLevel(spanLon);
+const{spanLat,spanLon,level}=patchSpan(camera.position.z,lat);
 const key=[level,Math.round(lat/(spanLat/3)),Math.round(lon/(spanLon/3))].join('/');
 if(!force&&(key===patchKey||patchBusy))return;
 patchBusy=true;patchKey=key;
@@ -421,7 +449,8 @@ document.querySelector('#earthBtn').onclick=()=>setPlanet('earth');
 document.querySelector('#infoClose').onclick=()=>document.querySelector('#info').style.display='none';
 let currentSite=null;
 /* Tap a spot -> stay top-down (Andrew, Dec 25 2026): the globe rotates
-   to the point and zooms in over ~2.2s, blurring mid-way then sharpening
+   to the point and zooms in over ~6s (Dec 27 2026: was 2.2s, landed
+   before the close terrain tiles loaded), blurring mid-way then sharpening
    at the final top-down zoom. Tapping NEVER auto-enters the 360 photo —
    if the spot has one it preloads in the background and the info card
    offers a Switch to 360 button; only that explicit tap dives the rest
@@ -433,10 +462,14 @@ function flyTo(s,land=false){
   const toRot={x:Math.asin(THREE.MathUtils.clamp(v.y,-1,1)),y:Math.atan2(-v.x,v.z)}; // Ry(y) sends v to +z only with -v.x; +v.x mirrors lon (Olympus->Viking)
   let dy=toRot.y-globe.rotation.y;dy=Math.atan2(Math.sin(dy),Math.cos(dy));
   const wantsPano=land&&!!s.pano;
-  dive={site:s,start:performance.now(),dur:wantsPano?(camera.position.z<1.6?1800:2800):2200,
-    fromZ:camera.position.z,toZ:wantsPano?1.12:1.38,
+  const toZ=wantsPano?1.12:1.38;
+  const zoomOctaves=Math.abs(Math.log2(camera.position.z/toZ));
+  dive={site:s,start:performance.now(),
+    dur:Math.round(THREE.MathUtils.clamp((wantsPano?3000:3800)+zoomOctaves*1900,3600,7600)),
+    fromZ:camera.position.z,toZ,
     fromX:globe.rotation.x,toX:toRot.x,fromY:globe.rotation.y,dy,
     pano:wantsPano,ready:!wantsPano,failed:false};
+  prefetchPatchTiles(s.lat,s.lon,toZ); // destination tiles load during the flight
   if(s.pano){ // preload either way so the 360 switch is ready when wanted
     const lb=document.querySelector('#landBtn');
     lb.textContent=panoReady.has(s.pano)?'🧑‍🚀 Switch to 360° Street View'
@@ -456,17 +489,28 @@ function cancelDive(){if(dive){dive=null;canvas.style.filter=''}}
 function updateDive(){
   if(!dive)return;
   const t=Math.min(1,(performance.now()-dive.start)/dive.dur);
-  // ease-in dive: slow start, accelerating close-up like Google Earth
-  const e=t<.5?2*t*t:1-Math.pow(-2*t+2,2)/2;
+  // Smootherstep dive with a gentle mid-flight dwell (the sine warp slows
+  // progress around half altitude, where the tile level steps up, without
+  // ever stopping) — slow start, lingering close-up, soft arrival.
+  const u=t-.035*Math.sin(2*Math.PI*t);
+  const e=u*u*u*(u*(u*6-15)+10);
   globe.rotation.x=dive.fromX+(dive.toX-dive.fromX)*e;
   globe.rotation.y=dive.fromY+dive.dy*e;
   // zoom in log space so the close-up section lingers instead of rushing
   camera.position.z=Math.exp(Math.log(dive.fromZ)+
     (Math.log(dive.toZ)-Math.log(dive.fromZ))*e);
-  const blur=dive.pano?Math.pow(t,2.2)*9:Math.sin(Math.PI*t)*5;
+  let blur=dive.pano?Math.pow(t,2.2)*9:Math.sin(Math.PI*t)*4;
+  if(!dive.pano&&t>.8&&!finalTilesReady(dive.site,dive.toZ))
+    blur=Math.max(blur,(t-.8)/.2*1.5); // stay soft while final tiles stream in
   canvas.style.filter=blur>.15?'blur('+blur.toFixed(1)+'px)':'';
   if(t>=1){
     if(dive.pano&&!dive.ready)return; // hold blurred close-up till loaded
+    // Tile-paced landing (Dec 27 2026): hold the soft close-up until the
+    // destination tile level is built and faded in, capped so a dead tile
+    // server can never hang the dive.
+    if(!dive.pano&&!finalTilesReady(dive.site,dive.toZ)&&
+       performance.now()-dive.start<dive.dur+7000){
+      canvas.style.filter='blur(1.5px)';buildPatch();return}
     const s=dive.site,land=dive.pano&&!dive.failed,divePanoFailed=dive.pano&&dive.failed;
     dive=null;canvas.style.filter='';
     if(land)openPano(s);
@@ -637,7 +681,7 @@ function tick(){
   requestAnimationFrame(tick);
   if(targetZoom){camera.position.z+=(targetZoom-camera.position.z)*.08;
     if(Math.abs(targetZoom-camera.position.z)<.01)targetZoom=null}
-  if(performance.now()-lastPatchCheck>700){lastPatchCheck=performance.now();buildPatch()}
+  if(performance.now()-lastPatchCheck>(dive?220:700)){lastPatchCheck=performance.now();buildPatch()}
   if(spinning&&pointers.size===0)globe.rotation.y+=.0012;
   if(targetRot){
     globe.rotation.x+=(targetRot.x-globe.rotation.x)*.06;

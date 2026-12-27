@@ -140,7 +140,14 @@ check("street view 1:1 finger tracking", "hfov/innerWidth" in html
 check("sky pans with planet (parallax)", "sky.rotation.y=-globe.rotation.y*.35" in html
       and "sky.add(new THREE.Points" in html)
 check("slow blurred dive to point", "function updateDive" in html
-      and "2200" in html and "blur(" in html)
+      and "zoomOctaves*1900" in html and "blur(" in html)
+# v1.4.2 (Dec 27 2026): POI dive is tile-paced — destination tiles prefetch
+# during the ~6s flight and the soft landing holds until the final tile
+# level is in (capped), instead of landing sharp on unloaded terrain.
+for token in ("prefetchPatchTiles(s.lat,s.lon,toZ)", "finalTilesReady",
+              "dive.dur+7000", "patchSpan(camera.position.z,lat)",
+              "dive?220:700"):
+    check(f"tile-paced dive token {token}", token in html)
 check("pano preloads during dive, lands when ready",
       "loadPanoTexture(s).then" in html and "dive.pano&&!dive.ready" in html)
 check("dive cancels on drag", "cancelDive()" in html)

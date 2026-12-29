@@ -59,7 +59,7 @@ button.active{background:var(--accent);color:white;border-color:var(--accent)}bu
 <div id="loading" role="status" aria-live="polite"><div class="card"><div id="loadPct">0%</div><div id="loadBarWrap"><div id="loadBar"></div></div><div id="loadMsg">Loading…</div></div></div>
 <aside class="panel" id="info"><button id="infoClose" aria-label="Close">✕</button><h2 id="infoTitle"></h2><button id="landBtn">🧑‍🚀 Switch to 360° Street View</button><p id="infoBody"></p><p><a id="infoLink" target="_blank" rel="noopener">NASA / mission page ↗</a></p></aside>
 <div id="pano"><canvas id="panoCanvas" aria-label="360 degree surface panorama"></canvas>
-<div id="panoBar"><b id="panoTitle"></b><span id="panoCaption"></span></div>
+<div id="panoBar"><b id="panoTitle"></b><span id="panoCaption"></span><div id="panoProgWrap" style="display:none;height:6px;border-radius:3px;background:rgba(127,127,127,.35);margin-top:8px;overflow:hidden"><div id="panoProg" style="height:100%;width:0%;background:#ffb066;transition:width .2s"></div></div></div>
 <button id="panoClose" aria-label="Close panorama">✕</button>
 </div>
 <script type="importmap">{"imports":{"three":"./vendor/three.module.js"}}</script>
@@ -99,12 +99,12 @@ function applyWorldOffset(){
   world.position.y=baseOffsetY*f*f*(3-2*f);
 }
 const sites=[
-{name:'Perseverance',pano:'perseverance',panoCaption:'Mastcam-Z first 360° panorama, Jezero Crater sol 3 · NASA/JPL-Caltech/ASU/MSSS (PIA24264)',lat:18.44,lon:77.45,year:'2021 · Jezero Crater',body:'NASA rover hunting ancient life signs and caching samples. Ingenuity helicopter flew nearby.',url:'https://science.nasa.gov/mission/mars-2020-perseverance/'},
-{name:'Curiosity',pano:'curiosity',panoCaption:'Mastcam 360° atop Mont Mercou, Gale Crater sol 3090 · NASA/JPL-Caltech/MSSS (PIA24626)',lat:-4.59,lon:137.44,year:'2012 · Gale Crater',body:'Car-sized rover climbing Mount Sharp, reading Mars’ climate history layer by layer.',url:'https://science.nasa.gov/mission/msl-curiosity/'},
-{name:'InSight',pano:'insight',panoCaption:'290° arm-camera panorama, Homestead Hollow sol 14 · NASA/JPL-Caltech (PIA23136)',lat:4.5,lon:135.62,year:'2018 · Elysium Planitia',body:'Lander that listened to marsquakes and measured the planet’s interior.',url:'https://science.nasa.gov/mission/insight/'},
-{name:'Opportunity',pano:'opportunity',panoCaption:'Pancam Legacy Pan, final panorama sols 5084–5111 · NASA/JPL-Caltech/Cornell/ASU (PIA22909)',lat:-1.95,lon:354.47,year:'2004 · Meridiani Planum',body:'90-day rover that lasted nearly 15 years.',url:'https://science.nasa.gov/mission/mars-exploration-rovers-spirit-and-opportunity/'},
-{name:'Spirit',pano:'spirit',panoCaption:'Pancam Winter Haven panorama, Gusev Crater · NASA/JPL-Caltech/Cornell (PIA16440)',lat:-14.57,lon:175.47,year:'2004 · Gusev Crater',body:'Opportunity’s twin, explored Columbia Hills.',url:'https://science.nasa.gov/mission/mars-exploration-rovers-spirit-and-opportunity/'},
-{name:'Viking 1',pano:'viking1',panoCaption:'Camera 1 morning mosaic (B/W, salmon-tinted), Chryse Planitia 1976 · NASA/JPL (PIA03163)',lat:22.48,lon:312.05,year:'1976 · Chryse Planitia',body:'First successful Mars lander; first close-up surface photos.',url:'https://science.nasa.gov/mission/viking-1/'},
+{name:'Perseverance',pano:'perseverance',panoCaption:'Mastcam-Z first 360° panorama (partial height — sky/ground padded), Jezero Crater sol 3 · NASA/JPL-Caltech/ASU/MSSS (PIA24264)',lat:18.44,lon:77.45,year:'2021 · Jezero Crater',body:'NASA rover hunting ancient life signs and caching samples. Ingenuity helicopter flew nearby.',url:'https://science.nasa.gov/mission/mars-2020-perseverance/'},
+{name:'Curiosity',pano:'curiosity',panoCaption:'Mastcam 360° panorama (partial height — sky/ground padded) atop Mont Mercou, Gale Crater sol 3090 · NASA/JPL-Caltech/MSSS (PIA24626)',lat:-4.59,lon:137.44,year:'2012 · Gale Crater',body:'Car-sized rover climbing Mount Sharp, reading Mars’ climate history layer by layer.',url:'https://science.nasa.gov/mission/msl-curiosity/'},
+{name:'InSight',pano:'insight',panoCaption:'290° arm-camera panorama (not full circle; gap + sky/ground padded), Homestead Hollow sol 14 · NASA/JPL-Caltech (PIA23136)',lat:4.5,lon:135.62,year:'2018 · Elysium Planitia',body:'Lander that listened to marsquakes and measured the planet’s interior.',url:'https://science.nasa.gov/mission/insight/'},
+{name:'Opportunity',pano:'opportunity',panoCaption:'360° Pancam Legacy Pan (partial height — sky/ground padded), final panorama sols 5084–5111 · NASA/JPL-Caltech/Cornell/ASU (PIA22909)',lat:-1.95,lon:354.47,year:'2004 · Meridiani Planum',body:'90-day rover that lasted nearly 15 years.',url:'https://science.nasa.gov/mission/mars-exploration-rovers-spirit-and-opportunity/'},
+{name:'Spirit',pano:'spirit',panoCaption:'360° Pancam Winter Haven panorama (partial height — sky/ground padded), Gusev Crater · NASA/JPL-Caltech/Cornell (PIA16440)',lat:-14.57,lon:175.47,year:'2004 · Gusev Crater',body:'Opportunity’s twin, explored Columbia Hills.',url:'https://science.nasa.gov/mission/mars-exploration-rovers-spirit-and-opportunity/'},
+{name:'Viking 1',pano:'viking1',panoCaption:'342.5° Camera 1 morning mosaic (B/W, salmon-tinted; gap + sky/ground padded), Chryse Planitia 1976 · NASA/JPL (PIA03163)',lat:22.48,lon:312.05,year:'1976 · Chryse Planitia',body:'First successful Mars lander; first close-up surface photos.',url:'https://science.nasa.gov/mission/viking-1/'},
 {name:'Olympus Mons',lat:18.65,lon:226.2,year:'Tallest volcano',body:'About 2.5× Everest, roughly the size of France.',url:'https://trek.nasa.gov/mars/'},
 {name:'Valles Marineris',lat:-13.9,lon:300.8,year:'Grand canyon of Mars',body:'A canyon system stretching about a quarter of the planet’s circumference.',url:'https://trek.nasa.gov/mars/'}];
 const markerGroup=new THREE.Group();globe.add(markerGroup);
@@ -495,7 +495,11 @@ async function setPlanet(p,resetView=true){
       for(let i=0;i<jobs.length;i++){
         if(jobs[i].kind==='texture'){
           const url=URL.createObjectURL(blobs[i]);
-          tex=await loader.loadAsync(url);URL.revokeObjectURL(url);
+          const img=new Image();img.src=url;await img.decode();
+          tex=new THREE.Texture(img);tex.colorSpace=THREE.SRGBColorSpace;
+          tex.anisotropy=renderer.capabilities.getMaxAnisotropy();
+          tex.needsUpdate=true;renderer.initTexture(tex); // upload before revoke (same 144p bug as pano)
+          URL.revokeObjectURL(url);
         }else{(features??={})[jobs[i].kind]=JSON.parse(await blobs[i].text()).features}
       }
       if(features)buildEarthData(features);
@@ -712,7 +716,7 @@ canvas.addEventListener('contextmenu',e=>e.preventDefault());
    to equirectangular skyboxes in public/panos/ (tools/make_panos.py). ---- */
 const panoEl=document.querySelector('#pano'),panoCanvas=document.querySelector('#panoCanvas');
 const panoRenderer=new THREE.WebGLRenderer({canvas:panoCanvas,antialias:true});
-panoRenderer.setPixelRatio(Math.min(devicePixelRatio,2));
+panoRenderer.setPixelRatio(Math.min(devicePixelRatio,3)); // full phone DPR: capping at 2 threw away sharpness Andrew paid for
 const panoScene=new THREE.Scene();
 const panoCam=new THREE.PerspectiveCamera(75,1,.1,50);
 const panoSphere=new THREE.Mesh(new THREE.SphereGeometry(10,64,40),
@@ -730,9 +734,26 @@ function loadPanoTexture(s,onProgress){
       chunks.push(value);got+=value.length;
       if(total&&onProgress)onProgress(Math.round(got/total*100));}
     const url=URL.createObjectURL(new Blob(chunks,{type:'image/jpeg'}));
-    const tex=await loader.loadAsync(url);URL.revokeObjectURL(url);
+    // HD swap fix (Dec 29 2026): the old path revoked the blob URL right
+    // after TextureLoader onload, before the lazy GPU upload at first
+    // render — Safari could then only upload a low-res mipmap, so the
+    // panorama stayed ~144p forever and never sharpened. Decode fully,
+    // force the GPU upload with initTexture while the URL is alive,
+    // and only then revoke. Also clamp to MAX_TEXTURE_SIZE so an
+    // oversize texture can't silently fall back incomplete/blurry.
+    const img=new Image();img.src=url;await img.decode();
+    let src=img;const maxTex=panoRenderer.capabilities.maxTextureSize||4096;
+    if(img.naturalWidth>maxTex){const c=document.createElement('canvas');
+      c.width=maxTex;c.height=Math.round(img.naturalHeight*maxTex/img.naturalWidth);
+      c.getContext('2d').drawImage(img,0,0,c.width,c.height);src=c;}
+    const tex=new THREE.Texture(src);
     tex.colorSpace=THREE.SRGBColorSpace;
     tex.anisotropy=panoRenderer.capabilities.getMaxAnisotropy();
+    tex.minFilter=THREE.LinearMipmapLinearFilter;tex.magFilter=THREE.LinearFilter;
+    tex.generateMipmaps=true;tex.needsUpdate=true;
+    panoRenderer.initTexture(tex); // upload HD now, not lazily
+    URL.revokeObjectURL(url);
+    tex.userData={w:src.width||src.naturalWidth,h:src.height||src.naturalHeight};
     panoReady.add(s.pano);
     return tex;
   })().catch(e=>{panoCache.delete(s.pano);throw e}));
@@ -744,16 +765,16 @@ async function openPano(s){
   requestAnimationFrame(()=>panoEl.style.opacity='1');
   document.querySelector('#panoTitle').textContent='🧑‍🚀 '+s.name+' — surface Street View';
   const cap=document.querySelector('#panoCaption');
-  cap.textContent='Loading panorama… 0%';
+  cap.textContent='Loading HD panorama… 0%';const pw=document.querySelector('#panoProgWrap'),pb=document.querySelector('#panoProg');pw.style.display='block';pb.style.width='0%';
   panoRenderer.setSize(innerWidth,innerHeight);
   panoCam.aspect=innerWidth/innerHeight;panoCam.updateProjectionMatrix();
   try{
-    const tex=await loadPanoTexture(s,p=>cap.textContent='Loading panorama… '+p+'%');
+    const tex=await loadPanoTexture(s,p=>{cap.textContent='Loading HD panorama… '+p+'%';pb.style.width=p+'%'});
     if(panoSphere.material.map&&panoSphere.material.map!==tex)
       panoSphere.material.map.dispose();
     panoSphere.material.map=tex;panoSphere.material.needsUpdate=true;
-    cap.textContent=s.panoCaption;
-  }catch(e){cap.textContent='Panorama failed to load — check connection and tap Land here again.'}
+    pb.style.width='100%';setTimeout(()=>pw.style.display='none',350);cap.textContent=s.panoCaption+' · HD '+tex.userData.w+'×'+tex.userData.h;
+  }catch(e){pw.style.display='none';cap.textContent='Panorama failed to load — check connection and tap Land here again.'}
 }
 function closePano(){panoOpen=false;panoVel={x:0,y:0};panoEl.style.opacity='0';panoEl.style.display='none'}
 document.querySelector('#landBtn').onclick=()=>{if(currentSite&&currentSite.pano)flyTo(currentSite,true)};

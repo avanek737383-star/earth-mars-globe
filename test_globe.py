@@ -105,7 +105,7 @@ for token in ("gradeMarsCanvas(cnv)", "function gradeMarsCanvas",
 # Mars Street View: land at 6 sites inside real NASA 360 panoramas,
 # padded equirectangular skyboxes vendored in public/panos/
 for token in ("landBtn", "openPano", "panoSphere", "THREE.BackSide",
-              "Loading panorama", "panoClose"):
+              "Loading HD panorama", "panoClose"):
     check(f"street view token {token}", token in html)
 import glob
 panos = sorted(os.path.basename(x) for x in glob.glob(
@@ -262,4 +262,31 @@ version = open(os.path.join(ROOT, "VERSION")).read().strip()
 tracker = json.load(open(os.path.join(ROOT, "public", "version.json")))
 check("VERSION matches version.json", tracker["version"] == version)
 
-sys.exit(1 if fails else 0)
+# HD panorama swap (Dec 29 2026): blob URL must not be revoked before GPU
+# upload, or Safari sticks on a ~144p mipmap that never sharpens.
+for token in ("panoRenderer.initTexture(tex)", "await img.decode()",
+              "maxTextureSize", "Loading HD panorama", "panoProg",
+              "Math.min(devicePixelRatio,3)"):
+    check(f"hd pano token {token}", token in html)
+check("no revoke-before-upload pano path",
+      "loader.loadAsync(url);URL.revokeObjectURL(url)" not in html)
+check("partial coverage labeled", "290° arm-camera panorama (not full circle" in html
+      and "342.5° Camera 1" in html)
+def jpeg_size(path):
+    data = open(path, "rb").read()
+    i = 2
+    while i < len(data) - 9:
+        if data[i] != 0xFF: i += 1; continue
+        marker = data[i + 1]
+        if marker in (0xC0, 0xC1, 0xC2):
+            hgt = int.from_bytes(data[i + 5:i + 7], "big")
+            w = int.from_bytes(data[i + 7:i + 9], "big")
+            return w, hgt
+        i += 2 + int.from_bytes(data[i + 2:i + 4], "big")
+    return 0, 0
+for name in panos:
+    w, hgt = jpeg_size(os.path.join(ROOT, "public", "panos", name))
+    check(f"pano {name} equirect 2:1 >=4096", w == 2 * hgt and w >= 4096)
+if fails:
+    print(f"{len(fails)} FAILURES"); sys.exit(1)
+print("ALL PASS")

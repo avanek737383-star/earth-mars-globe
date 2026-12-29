@@ -238,6 +238,25 @@ check("palm threshold relaxed for pinch fingers", "(e.width||0)>90" in html
       and "(e.width||0)>48" not in html)
 check("double-tap zoom", "lastTap" in html and "camera.position.z*.5" in html)
 
+
+# Grab-the-world panning (Andrew, Dec 29 2026): Mars 360 pan was too
+# sensitive and horizontally inverted (yaw subtracted, pitch added).
+# Both globe and pano now drag the surface WITH the finger on both axes
+# at PAN_FACTOR of 1:1, with a damped release glide.
+for token in ("const PAN_FACTOR=.55", "panoYaw+=dx", "globe.rotation.y+=dx",
+              "PAN_FACTOR*hfov/innerWidth", "PAN_FACTOR*camera.position.z/focalPx",
+              "globeVel", "panoVel", "Math.exp(-dtMs/220)"):
+    check(f"pan token {token}", token in html)
+check("inverted pano yaw gone", "panoYaw-=" not in html)
+check("old globe sens gone", ".0038*Math.max" not in html)
+# Sensitivity sanity: pano deg/px at fov 75 portrait ~0.055, globe at
+# fit zoom ~0.26 deg/px max -- both well under the old rates.
+import math as _m
+hfov=2*_m.atan(_m.tan(_m.radians(75)/2)*(390/844))
+check("pano deg/px calm", _m.degrees(.55*hfov/390) < 0.07)
+focal=(844/2)/_m.tan(_m.radians(45)/2)
+check("globe deg/px calm at fit", _m.degrees(.55*5.75/focal) < 0.30)
+
 # Version trackers agree
 version = open(os.path.join(ROOT, "VERSION")).read().strip()
 tracker = json.load(open(os.path.join(ROOT, "public", "version.json")))

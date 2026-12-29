@@ -542,7 +542,7 @@ document.querySelector('#earthBtn').onclick=()=>setPlanet('earth');
    of the way and lands in Street View once zoom + load both finish.
    Any drag/pinch/wheel/planet tap cancels the dive. */
 function flyTo(s,land=false){
-  currentSite=s;spinning=false;userZoomed=true;targetRot=null;targetZoom=null;
+  globeVel={x:0,y:0};currentSite=s;spinning=false;userZoomed=true;targetRot=null;targetZoom=null;
   const v=latLon(s.lat,s.lon,1);
   const toRot={x:Math.asin(THREE.MathUtils.clamp(v.y,-1,1)),y:Math.atan2(-v.x,v.z)}; // Ry(y) sends v to +z only with -v.x; +v.x mirrors lon (Olympus->Viking)
   let dy=toRot.y-globe.rotation.y;dy=Math.atan2(Math.sin(dy),Math.cos(dy));
@@ -578,7 +578,7 @@ function cancelDive(){if(dive){dive=null;canvas.style.filter=''}}
    orientation with auto-spin back on. Drag/pinch/wheel/zoom buttons
    cancel it like any dive. */
 function flyHome(){
-  document.querySelector('#info').style.display='none';
+  globeVel={x:0,y:0};document.querySelector('#info').style.display='none';
   currentSite=null;targetRot=null;targetZoom=null;
   const toZ=fitDistance();
   const zoomOctaves=Math.abs(Math.log2(camera.position.z/toZ));
@@ -626,13 +626,24 @@ function updateDive(){
 /* Orbit drag + pinch. The moment a click/tap-drag (or pinch/wheel) starts,
    auto-spin stops for good until a planet button is tapped again. */
 const pointers=new Map();let dragMoved=0,downAt=0,downX=0,downY=0,pinchBase=null;
+/* Grab-the-world panning (Andrew, Dec 29 2026): dragging pulls the surface
+   with the finger on BOTH axes, globe and 360 alike, at PAN_FACTOR of true
+   1:1 tracking — full 1:1 still felt twitchy in the Mars panorama, and the
+   old globe rate hit ~0.47 deg/px zoomed out. Release keeps a short damped
+   glide (inertia) instead of stopping dead. */
+const PAN_FACTOR=.55;
+let globeVel={x:0,y:0},globeMoveAt=0;
+const trackVel=(vel,dx,dy,dt,cap)=>{
+  if(dt<=0||dt>100)return vel;
+  const c=v=>THREE.MathUtils.clamp(v,-cap,cap);
+  return{x:c(vel.x*.65+(dy/dt)*.35),y:c(vel.y*.65+(dx/dt)*.35)}};
 // A second touch starting at the screen edge or with a huge contact patch
 // is a palm/grip, not a pinch finger — ignoring it stops one-finger pans
 // from turning into zoom when the holding hand brushes the glass.
 const palmTouch=e=>e.pointerType==='touch'&&(e.clientX<14||e.clientX>innerWidth-14||
   e.clientY>innerHeight-14||(e.width||0)>90||(e.height||0)>90); // 90, not 48: a real pinch finger's contact patch can exceed 48 CSS px and was being rejected as a palm, killing pinch zoom (Andrew, Dec 27 2026)
 canvas.addEventListener('pointerdown',e=>{
-  e.preventDefault();spinning=false;targetRot=null;cancelDive();
+  e.preventDefault();spinning=false;targetRot=null;cancelDive();globeVel={x:0,y:0};
   // isPrimary means no other pointer is really down: anything still in
   // the map is stale (missed up/cancel) and would fake a pinch — clear it.
   if(e.isPrimary)pointers.clear();
@@ -659,13 +670,19 @@ canvas.addEventListener('pointermove',e=>{
   }
   if(pointers.size!==1)return; // one finger: pan/rotate only, never zoom
   dragMoved+=Math.abs(e.clientX-prev.x)+Math.abs(e.clientY-prev.y);
-  const sens=.0038*Math.max(.12,(camera.position.z-1)/2.2);
-  globe.rotation.y+=(e.clientX-prev.x)*sens;
-  globe.rotation.x=THREE.MathUtils.clamp(globe.rotation.x+(e.clientY-prev.y)*sens,-1.2,1.2);
+  // 1:1 grab rate: surface radius on screen is focalPx/z px, so one radian
+  // of rotation moves the surface focalPx/z px. PAN_FACTOR calms it down.
+  const focalPx=(innerHeight/2)/Math.tan(camera.fov*Math.PI/360);
+  const sens=PAN_FACTOR*camera.position.z/focalPx;
+  const dx=(e.clientX-prev.x)*sens,dy=(e.clientY-prev.y)*sens,now=performance.now();
+  globe.rotation.y+=dx;
+  globe.rotation.x=THREE.MathUtils.clamp(globe.rotation.x+dy,-1.2,1.2);
+  globeVel=trackVel(globeVel,dx,dy,now-globeMoveAt,.008);globeMoveAt=now;
 });
 let lastTap={t:0,x:0,y:0};
 function endPointer(e){
   const wasTap=pointers.size===1&&dragMoved<7&&Date.now()-downAt<450;
+  if(wasTap||performance.now()-globeMoveAt>90)globeVel={x:0,y:0}; // held still = no glide
   pointers.delete(e.pointerId);pinchBase=null;
   if(pointers.size===1){dragMoved=99;downAt=Date.now()} // pinch -> pan, no tap
   if(wasTap){
@@ -738,14 +755,14 @@ async function openPano(s){
     cap.textContent=s.panoCaption;
   }catch(e){cap.textContent='Panorama failed to load — check connection and tap Land here again.'}
 }
-function closePano(){panoOpen=false;panoEl.style.opacity='0';panoEl.style.display='none'}
+function closePano(){panoOpen=false;panoVel={x:0,y:0};panoEl.style.opacity='0';panoEl.style.display='none'}
 document.querySelector('#landBtn').onclick=()=>{if(currentSite&&currentSite.pano)flyTo(currentSite,true)};
 document.querySelector('#panoClose').onclick=closePano;
 addEventListener('keydown',e=>{if(e.key!=='Escape')return;
   if(panoOpen)closePano();
   else if(document.querySelector('#info').style.display==='block')flyHome()});
-const panoPointers=new Map();let panoPinchBase=null;
-panoCanvas.addEventListener('pointerdown',e=>{e.preventDefault();
+const panoPointers=new Map();let panoPinchBase=null,panoVel={x:0,y:0},panoMoveAt=0;
+panoCanvas.addEventListener('pointerdown',e=>{e.preventDefault();panoVel={x:0,y:0};
   if(e.isPrimary)panoPointers.clear(); // stale pointers fake a pinch
   if(panoPointers.size>=1&&palmTouch(e))return; // palm/grip, not pinch
   panoPointers.set(e.pointerId,{x:e.clientX,y:e.clientY});panoPinchBase=null;
@@ -763,16 +780,22 @@ panoCanvas.addEventListener('pointermove',e=>{
     return;
   }
   if(panoPointers.size!==1)return; // one finger: look around, never zoom
-  // 1:1 finger tracking (Andrew, Dec 25 2026: way too sensitive — the old
-  // rate spun ~137° per full-width swipe). Degrees-per-pixel now equals
-  // the visible field of view divided by the screen size, so the surface
-  // under your finger stays under your finger at any zoom.
+  // Grab-the-world at PAN_FACTOR of 1:1 (Andrew, Dec 29 2026: still too
+  // sensitive, and horizontal was inverted — yaw subtracted while pitch
+  // added, so the scene fled the finger sideways but followed it
+  // vertically). Drag right pulls the scene right (camera turns left,
+  // yaw grows); drag down pulls it down (camera pitches up). Same signs
+  // as the globe drag, calmer than 1:1, glide on release.
   const vfov=panoCam.fov*Math.PI/180;
   const hfov=2*Math.atan(Math.tan(vfov/2)*panoCam.aspect);
-  panoYaw-=(e.clientX-prev.x)*hfov/innerWidth;
-  panoPitch=THREE.MathUtils.clamp(panoPitch+(e.clientY-prev.y)*vfov/innerHeight,-1.13,1.13);
+  const dx=(e.clientX-prev.x)*PAN_FACTOR*hfov/innerWidth;
+  const dy=(e.clientY-prev.y)*PAN_FACTOR*vfov/innerHeight,now=performance.now();
+  panoYaw+=dx;
+  panoPitch=THREE.MathUtils.clamp(panoPitch+dy,-1.13,1.13);
+  panoVel=trackVel(panoVel,dx,dy,now-panoMoveAt,.004);panoMoveAt=now;
 });
-const panoEnd=e=>{panoPointers.delete(e.pointerId);panoPinchBase=null};
+const panoEnd=e=>{panoPointers.delete(e.pointerId);panoPinchBase=null;
+  if(performance.now()-panoMoveAt>90)panoVel={x:0,y:0}}; // held still = no glide
 panoCanvas.addEventListener('pointerup',panoEnd);
 panoCanvas.addEventListener('pointercancel',panoEnd);
 panoCanvas.addEventListener('lostpointercapture',panoEnd);
@@ -790,9 +813,24 @@ function resize(){
 }
 addEventListener('resize',resize);
 fitDistance();camera.position.z=fitZ;resize();
-let lastPatchCheck=0;
+let lastPatchCheck=0,lastTickAt=performance.now();
 function tick(){
   requestAnimationFrame(tick);
+  const tickNow=performance.now(),dtMs=Math.min(50,tickNow-lastTickAt);lastTickAt=tickNow;
+  // Damped release glide, globe + pano (Dec 29 2026). Never fights a dive,
+  // fly-to, auto-spin, or a finger that's back down.
+  if(pointers.size===0&&!dive&&!targetRot&&!spinning&&(globeVel.x||globeVel.y)){
+    globe.rotation.y+=globeVel.y*dtMs;
+    globe.rotation.x=THREE.MathUtils.clamp(globe.rotation.x+globeVel.x*dtMs,-1.2,1.2);
+    const decay=Math.exp(-dtMs/220);globeVel.x*=decay;globeVel.y*=decay;
+    if(Math.abs(globeVel.x)<.000004&&Math.abs(globeVel.y)<.000004)globeVel={x:0,y:0};
+  }
+  if(panoOpen&&panoPointers.size===0&&(panoVel.x||panoVel.y)){
+    panoYaw+=panoVel.y*dtMs;
+    panoPitch=THREE.MathUtils.clamp(panoPitch+panoVel.x*dtMs,-1.13,1.13);
+    const decay=Math.exp(-dtMs/220);panoVel.x*=decay;panoVel.y*=decay;
+    if(Math.abs(panoVel.x)<.000002&&Math.abs(panoVel.y)<.000002)panoVel={x:0,y:0};
+  }
   if(targetZoom){camera.position.z+=(targetZoom-camera.position.z)*.08;
     if(Math.abs(targetZoom-camera.position.z)<.01)targetZoom=null}
   if(performance.now()-lastPatchCheck>(dive?220:700)){lastPatchCheck=performance.now();buildPatch()}

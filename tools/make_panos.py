@@ -8,11 +8,11 @@ skyboxes (v1.4.0, Dec 25 2026). Fixes vs v1.3.0 make_panos:
   flat brown splotches Andrew spotted on the Perseverance deck.
 - Backdrop sky matched to mosaic sky brightness + edge rows stretched
   (horizontally blurred) into the backdrop so no hard seam line.
-Sources: NASA public domain via images-api.nasa.gov ~orig files
-(PIA24264, PIA23140 InSight, PIA16440, PIA03163). Curiosity PIA24626 and
-Opportunity PIA22909 ~orig files in the API are tiny (1109/900px), so
-their existing 4096 skyboxes (built Dec 20 from larger sources) are kept
-unless a >=6000px source is supplied.
+Sources: NASA public domain. Curiosity PIA24626 full 29163x7891 JPEG and
+Opportunity PIA22909_full.tif 23123x5163 from assets.science.nasa.gov
+photojournal CDN (content/dam/science/psd/photojournal/pia/...), rebuilt
+8192-wide Dec 29 2026 (v1.4.7); others via images-api.nasa.gov ~orig
+(PIA24264, PIA23140 InSight, PIA16440, PIA03163).
 Usage: python3 tools/make_panos.py <dir-with-source-images>
 """
 import os, sys
